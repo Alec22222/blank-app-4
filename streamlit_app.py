@@ -9,6 +9,7 @@ import csv # Imported for numerical computing and array operations
 import pandas as pd # Imported for creating and managing tabular data (DataFrames)
 import streamlit as st # Imported to build and render the interactive web application interface
 
+ 
 
 # ==============================================================================
 # 1. APP CONFIGURATION & HEADER
@@ -38,7 +39,18 @@ if 'stars' not in st.session_state:
 cl1.info(f'⭐️{st.session_state.stars}')
 # st.text(str(st.session_state.ponts))
 st.header('cafe state')
-st.image('https://thumb.wikimedia.org/wikipedia/commons/thumb/8/89/Caf%C3%A9_con_leche.jpg/1920px-Caf%C3%A9_con_leche.jpg')
+# st.image('https://thumb.wikimedia.org/wikipedia/commons/thumb/8/89/Caf%C3%A9_con_leche.jpg/1920px-Caf%C3%A9_con_leche.jpg')
+if st.session_state.stars < 300:
+    st.image('images/cafe_bad.jpg')
+elif st.session_state.stars < 500:
+    st.image('images/cafe_basic.jpg')
+elif st.session_state.stars < 1000:
+    st.image('images/cafe_cozy.jpg')
+elif st.session_state.stars < 3000:
+    st.image('images/cafe_great.jpg')
+else: 
+    st.image('images/cafe_best.jpg')
+
 # Display a medium-sized section header titled "how to use"
 st.header('how to use')
 
