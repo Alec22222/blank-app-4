@@ -9,7 +9,8 @@ import csv # Imported for numerical computing and array operations
 import pandas as pd # Imported for creating and managing tabular data (DataFrames)
 import streamlit as st # Imported to build and render the interactive web application interface
 
- 
+
+# tab1,tab2 = st.tabs(['Git stars','Cafe Game']) 
 
 # ==============================================================================
 # 1. APP CONFIGURATION & HEADER
@@ -116,7 +117,7 @@ with st.form("git_plant_info_form"):
                                                        "Colorado", "Connecticut", "Delaware", "Florida", "Georgia", 
                                                        "Hawaii", "Idaho", "Illinois", "Indiana", "Iowa", "Kansas", 
                                                        "Kentucky", "Louisiana", "Maine", "Maryland", "Massachusetts", 
-                                                       "Michigan", "Minnesota", "Mississippi", "Missouri", "Montana", 
+                                 uull                      "Michigan", "Minnesota", "Mississippi", "Missouri", "Montana", 
                                                        "Nebraska", "Nevada", "New Hampshire", "New Jersey", "New Mexico",
                                                        "New York", "North Carolina", "North Dakota", "Ohio", "Oklahoma", 
                                                        "Oregon", "Pennsylvania", "Rhode Island", "South Carolina", 
