@@ -64,224 +64,259 @@ with tab1:
 
 
     # ==============================================================================
-    # 3. ADD A NEW TICKET (FORM INPUT)
+    # 3. ADD  NEW (FORM INPUT)
     # ==============================================================================
 
-    # Display the section header for the data submission form
-    st.header("add a Submission for ⭐️100")
 
-    # Wrap input widgets in `st.form` so the app waits until the user clicks "Submit"
-    # rather than rerunning the script on every keystroke or dropdown change.
-    if 'Data_for_map' not in st.session_state:
-        st.session_state.Data_for_map = []
-    if 'pandas_data' not in st.session_state:
-        st.session_state.pandas_data = []
-    if 'UUID' not in st.session_state:
-        st.session_state.UUID = 0
-    with st.form("git_plant_info_form"):
-        
-        # Placeholder variable for an image (currently commented out and unused)
-        # imige = 'None'
-        
-        # Create a single-line text box for the user to type their name and store it in `Reporter`
-        Reporter = st.text_input('enter yore name ')
-        
-        # Create a dropdown menu allowing the user to select the organization or entity type that owns the report
-        ReportOwnershipID = st.selectbox('put in yore ReportOwnershipID (If known, the owner of the data)',['Unknown','Herbarium/Literature/Museum', 'Federal Agency', 'State Agency', 'County Government', 'Joint Federal/State/County', 
-                                                                        'City Government', 'Tribal Government', 'Municipality', 'University', 'Non-profit', 
-                                                                        'Not-for-profit', 'Private Group', 'Regulating Authority', 'Special' 'Interest Group',
-                                                                        'Individual Growers/Crop Consultants/Other Professional', 'General Public'])
-        
-        # Define a list of common names for invasive or notable plant species
-        plant_names = ['Chinese privet','Japanese honeysuckle','English Ivy','Sacred bamboo','Mimosa tree', 'Tree of heaven','Princess Tree','Bradford Pear','Multiflora rose','leatherleaf mahonia']
-        
-        # Define a parallel list of Latin scientific names corresponding by index position to `plant_names`
-        plant_scientific = ['Ligustrum sinense', 'Lonicera japonica','Hedera helix','Nandina domestica','Albizia julibrissin' ,'Ailanthus altissima','Paulownia tomentosa','Pyrus calleryana','Rosa multiflora','Mahonia bealei']
-        
-        # Initialize `ScientificName` as None before searching for a match
-        ScientificName = None
-        
-        # Create a dropdown menu populated with the common plant names and save the user's choice in `CommonName`
-        CommonName = st.selectbox('slect plant CommonName',plant_names)
-        
-        # Loop through every index position in the `plant_names` list to find the selected plant
-        for i in range(len(plant_names)):
-            # Check if the plant name at the current index `i` matches what the user picked in `CommonName`
-            if plant_names[i] == CommonName:
-                # Assign the matching Latin name from the same index `i` in `plant_scientific`
-                ScientificName = plant_scientific[i]
-            # If it does not match, skip to the next iteration of the loop
-            else:
-                continue
-                
-        # Create radio buttons so the user can choose whether the plant was "Detected" or "Undetected"
-        OccurrenceStatus = st.radio('slect Occurrence Status',['Detected', 'Undetected']) # ['Detected', 'Undetected']
-        
-        # Create a dropdown menu containing all 50 US states for the user to select their location
-        State = st.selectbox('slect the state you are in',["Alabama", "Alaska", "Arizona", "Arkansas", "California", 
-                                                        "Colorado", "Connecticut", "Delaware", "Florida", "Georgia", 
-                                                        "Hawaii", "Idaho", "Illinois", "Indiana", "Iowa", "Kansas", 
-                                                        "Kentucky", "Louisiana", "Maine", "Maryland", "Massachusetts", 
-                                                        "Michigan", "Minnesota", "Mississippi", "Missouri", "Montana", 
-                                                        "Nebraska", "Nevada", "New Hampshire", "New Jersey", "New Mexico",
-                                                        "New York", "North Carolina", "North Dakota", "Ohio", "Oklahoma", 
-                                                        "Oregon", "Pennsylvania", "Rhode Island", "South Carolina", 
-                                                        "South Dakota", "Tennessee", "Texas", "Utah", "Vermont", "Virginia",
-                                                            "Washington", "West Virginia", "Wisconsin", "Wyoming"])
-        
-        # Create a text input box for the user to type the name of their county
-        County = st.text_input('enter the name of the conty that you are in')
-        
-        # Hardcode placeholder values for latitude, longitude, and GPS accuracy in meters
-        Latitude_Decimal = st.number_input('Enter your Latitude',value=None)
-        Longitude_Decimal = st.number_input('Enter your Longitude',value=None)
-        CoordinateUncertaintyInMeters = st.selectbox('Enter your Coordinate Uncertainty In Meters',range(1,14))
+# Display the section header for the data submission form
+st.header("add a Submission for ⭐️100")
 
-        # st.text(Reporter != None or County == None or Latitude_Decimal == None or Longitude_Decimal == None)
-        # Render the submit button at the bottom of the form; `submitted` becomes True when clicked
-        submitted = st.form_submit_button('submit')
+# Initialize session state variables so data persists across Streamlit reruns
+if "do_not_do" not in st.session_state:
+    st.session_state.do_not_do = False
+if "Data_for_map" not in st.session_state:
+    st.session_state.Data_for_map = []
+if "df" not in st.session_state:
+    st.session_state.df = None
+if "UUID" not in st.session_state:
+    st.session_state.UUID = 0
+if "pandas_data" not in st.session_state:
+    st.session_state.pandas_data = []
+if "stars" not in st.session_state:
+    st.session_state.stars = 0
 
-    # Execute this block only when the form's Submit button is clicked
-    if submitted:
-        # if Reporter == '' or County == '' or Latitude_Decimal == '' or Longitude_Decimal == '':
-        #     st.error('pless make ALL inputs filed out')
-        # else:
-            
-            # Get today's date from the system clock and format it as MM/DD/YYYY (e.g., 11/15/2026)
-            ObservationDate = datetime.datetime.now().strftime("%m/%d/%Y")
-            
-            # Reference comment listing all EDDMapS schema columns intended for the final DataFrame:
-            # Reporter ReportOwnershipID ScientificName CommonName RecordBasis UUID OccurrenceStatus ManagementStatus ObservationDate Country State County Latitude_Decimal Longitude_Decimal NADatum CoordinateUncertaintyInMeters
-            
-            st.session_state.UUID += 1
-            
-            new = {
-                "UUID": 'st.session_state.UUID', # Placeholder string for the Universally Unique Identifier
-                "Reporter": Reporter, # Name entered by the user
-                "ReportOwnershipID": ReportOwnershipID, # Selected data ownership categoryr
-                # New tickets default to "Open"
-                "ScientificName": ScientificName, # Matched Latin species name
-                "CommonName": CommonName, # Selected common plant name
-                "RecordBasis":'Still Image', # Indicates the observation is backed by a photograph
-                'OccurrenceStatus':OccurrenceStatus, # Whether the species was Detected or Undetected
-                'ManagementStatus':'None', # Default management status value
-                'ObservationDate':ObservationDate, # Formatted date when the form was submitted
-                'Country':'USA', # Hardcoded country value
-                'State':State, # Selected US state
-                'County':County, # County name entered by the user
-                'Latitude_Decimal':Latitude_Decimal, # Latitude coordinate value
-                'Longitude_Decimal':Longitude_Decimal, # Longitude coordinate value
-                'NADatum':'WSG84', # Spatial reference datum string
-                'CoordinateUncertaintyInMeters':CoordinateUncertaintyInMeters, # Coordinate accuracy radius in meters
-            }
+# Wrap input widgets in st.form so the app waits until the user clicks Submit
+# rather than rerunning the script on every keystroke or dropdown change
+with st.form("git_plant_info_form"):
+    # Placeholder variable for an image (currently commented out and unused)
+    # imige = None
 
-            is_error = False
-            # if new not in st.session_state.pandas_data:
-            new["UUID"] = st.session_state.UUID
-            st.session_state.pandas_data.append(new)    
-            # else:
-            #     st.error('can not make duplucits')
-            #     is_error = True
-            
-            # Create a single-row pandas DataFrame containing all the collected form inputs and default metadata fields
-            df = pd.DataFrame(st.session_state.pandas_data)
+    # Create a single-line text box for the user to type their name
+    Reporter = st.text_input("enter yore name")
 
-            
-            st.dataframe(df)    
-            
-            new = {"LAT":Latitude_Decimal,
-                "LON":Longitude_Decimal,
-                'Size':CoordinateUncertaintyInMeters
-                }
-            if not is_error:
-                st.session_state.Data_for_map.append(new)
-            
-            map_df = pd.DataFrame(st.session_state.Data_for_map)
-            st.header('plots of cordunts')
-        
-            try:
-                st.map(map_df,size = 'Size')    
-            except st.errors.StreamlitAPIException:
-                st.error('not valeid cordunts')
-            
-            # 1. Initialize session state list if it doesn't exist
-            if "listCVS" not in st.session_state:
-                st.session_state.listCVS = []
+    # Create a dropdown menu for the organization or entity type that owns the report
+    ReportOwnershipID = st.selectbox(
+        "put in yore ReportOwnershipID (If known, the owner of the data)",
+        [
+            "Unknown",
+            "Herbarium/Literature/Museum",
+            "Federal Agency",
+            "State Agency",
+            "County Government",
+            "Joint Federal/State/County",
+            "City Government",
+            "Tribal Government",
+            "Municipality",
+            "University",
+            "Non-profit",
+            "Not-for-profit",
+            "Private Group",
+            "Regulating Authority",
+            "Special Interest Group",
+            "Individual Growers/Crop Consultants/Other Professional",
+            "General Public",
+        ],
+    )
 
-            # 2. Define the column headers
-            headers = [
-                "UUID",
-                "Reporter",
-                "ReportOwnershipID",
-                "ScientificName",
-                "CommonName",
-                "MediaType",
-                "OccurrenceStatus",
-                "StatusNote",
-                "ObservationDate",
-                "Country",
-                "State",
-                "County",
-                "Latitude_Decimal",
-                "Longitude_Decimal",
-                "CoordinateUncertaintyInMeters",
-            ]
+    # Define a list of common names for invasive or notable plant species
+    plant_names = [
+        "Chinese privet",
+        "Japanese honeysuckle",
+        "English Ivy",
+        "Sacred bamboo",
+        "Mimosa tree",
+        "Tree of heaven",
+        "Princess Tree",
+        "Bradford Pear",
+        "Multiflora rose",
+        "leatherleaf mahonia",
+    ]
 
-            # 3. Safely format the row using Python's csv module (handles commas inside values automatically)
-            if not is_error:
-                row_data = [
-                    st.session_state.UUID,
-                    Reporter,
-                    ReportOwnershipID,
-                    ScientificName,
-                    CommonName,
-                    "Still Image",
-                    OccurrenceStatus,
-                    "None",
-                    ObservationDate,
-                    "USA",
-                    State,
-                    County,
-                    Latitude_Decimal,
-                    Longitude_Decimal,
-                    CoordinateUncertaintyInMeters,
-                ]
+    # Define a parallel list of Latin scientific names matching plant_names by index
+    plant_scientific = [
+        "Ligustrum sinense",
+        "Lonicera japonica",
+        "Hedera helix",
+        "Nandina domestica",
+        "Albizia julibrissin",
+        "Ailanthus altissima",
+        "Paulownia tomentosa",
+        "Pyrus calleryana",
+        "Rosa multiflora",
+        "Mahonia bealei",
+    ]
 
-            output = io.StringIO()
-            writer = csv.writer(output, lineterminator="")
-            writer.writerow(row_data)
-            new_csv_row = output.getvalue()
+    # Initialize ScientificName as None before searching for a match
+    ScientificName = None
 
-            st.session_state.listCVS.append(new_csv_row)
+    # Create a dropdown menu populated with the common plant names
+    CommonName = st.selectbox("slect plant CommonName", plant_names)
 
-            # 4. Combine headers and all saved rows
-            header_line = ",".join(headers)
-            body_lines = "\n".join(st.session_state.listCVS)
-            CVS = f"{header_line}\n{body_lines}" if st.session_state.listCVS else header_line
+    # Loop through every index position in plant_names to find the matching scientific name
+    for i in range(len(plant_names)):
+        if plant_names[i] == CommonName:
+            ScientificName = plant_scientific[i]
+        else:
+            continue
 
-            # 5. Display the preview and provide a download button
-            st.header("CSV Sample")
-            st.code(CVS, language="csv")
+    # Create radio buttons so the user can choose whether the plant was Detected or Undetected
+    OccurrenceStatus = st.radio(
+        "slect Occurrence Status", ["Detected", "Undetected"]
+    )
 
-            
+    # Create a dropdown menu containing all 50 US states for the user to select their location
+    State = st.selectbox(
+        "slect the state you are in",
+        [
+            "Alabama",
+            "Alaska",
+            "Arizona",
+            "Arkansas",
+            "California",
+            "Colorado",
+            "Connecticut",
+            "Delaware",
+            "Florida",
+            "Georgia",
+            "Hawaii",
+            "Idaho",
+            "Illinois",
+            "Indiana",
+            "Iowa",
+            "Kansas",
+            "Kentucky",
+            "Louisiana",
+            "Maine",
+            "Maryland",
+            "Massachusetts",
+            "Michigan",
+            "Minnesota",
+            "Mississippi",
+            "Missouri",
+            "Montana",
+            "Nebraska",
+            "Nevada",
+            "New Hampshire",
+            "New Jersey",
+            "New Mexico",
+            "New York",
+            "North Carolina",
+            "North Dakota",
+            "Ohio",
+            "Oklahoma",
+            "Oregon",
+            "Pennsylvania",
+            "Rhode Island",
+            "South Carolina",
+            "South Dakota",
+            "Tennessee",
+            "Texas",
+            "Utah",
+            "Vermont",
+            "Virginia",
+            "Washington",
+            "West Virginia",
+            "Wisconsin",
+            "Wyoming",
+        ],
+    )
 
-            
-    
-        
-    if st.button('downlode',disabled=st.session_state.UUID == 0):
-        with st.spinner('downlodeing...',):
-            time.sleep(1)
+    # Create a text input box for the user to type the name of their county
+    County = st.text_input("enter the name of the conty that you are in")
 
-            st.session_state.pandas_data = []
-            st.session_state.Data_for_map = []
-            st.session_state.listCVS = []
-            
-            st.session_state.stars += st.session_state.UUID * 100
-            st.badge("doun", icon="✅", color="green")
-            st.text(f'you have been  givein ⭐️{st.session_state.UUID * 100} stars')
-            st.session_state.UUID = 0
+    # Create numeric inputs for GPS coordinates and a dropdown for uncertainty radius in meters
+    Latitude_Decimal = st.number_input("Enter your Latitude", value=None)
+    Longitude_Decimal = st.number_input("Enter your Longitude", value=None)
+    CoordinateUncertaintyInMeters = st.selectbox(
+        "Enter your Coordinate Uncertainty In Meters", range(1, 14)
+    )
 
-            st.button('OK')
+    # Render the submit button at the bottom of the form
+    submitted = st.form_submit_button("submit")
+
+# Execute this block only when the form's Submit button is clicked
+if submitted:
+    st.session_state.do_not_do = False
+
+    # Get today's date from the system clock and format it as MM/DD/YYYY
+    ObservationDate = datetime.datetime.now().strftime("%m/%d/%Y")
+
+    # Increment the unique ID counter and build a dictionary for the new submission row
+    if not st.session_state.do_not_do:
+        st.session_state.UUID += 1
+        new = {
+            "UUID": st.session_state.UUID,  # Unique numeric ID for the row
+            "Reporter": Reporter,  # Name entered by the user
+            "ReportOwnershipID": ReportOwnershipID,  # Selected data ownership category
+            "ScientificName": ScientificName,  # Matched Latin species name
+            "CommonName": CommonName,  # Selected common plant name
+            "RecordBasis": "Still Image",  # Indicates observation is backed by a photo
+            "OccurrenceStatus": OccurrenceStatus,  # Detected or Undetected
+            "ManagementStatus": "None",  # Default management status value
+            "ObservationDate": ObservationDate,  # Formatted date of submission
+            "Country": "USA",  # Hardcoded country value
+            "State": State,  # Selected US state
+            "County": County,  # County name entered by the user
+            "Latitude_Decimal": Latitude_Decimal,  # Latitude coordinate value
+            "Longitude_Decimal": Longitude_Decimal,  # Longitude coordinate value
+            "NADatum": "WGS84",  # Spatial reference datum string
+            "CoordinateUncertaintyInMeters": CoordinateUncertaintyInMeters,  # Accuracy radius in meters
+        }
+
+    # Append the new dictionary entry to the session state list
+    if not st.session_state.do_not_do:
+        st.session_state.pandas_data.append(new)
+
+# Display the table, map, and CSV export options once at least one submission exists
+if st.session_state.pandas_data:
+    # Collect all dictionary keys to disable cell editing while still allowing row add/delete
+    clolum_names = []
+    for key in st.session_state.pandas_data[0]:
+        clolum_names.append(key)
+
+    # Build the DataFrame from the current list of submissions
+    st.session_state.df = pd.DataFrame(st.session_state.pandas_data)
+
+    # Store the updated DataFrame directly back into st.session_state.df when rows are added/deleted
+    st.session_state.df = st.data_editor(
+        st.session_state.df, num_rows="delete", disabled=clolum_names
+    )
+
+    # Sync st.session_state.pandas_data and UUID if any rows were added or deleted in st.session_state.df
+    if st.session_state.df.to_dict(orient="records") != st.session_state.pandas_data:
+        st.session_state.pandas_data = st.session_state.df.to_dict(orient="records")
+        st.session_state.UUID = len(st.session_state.pandas_data)
+        st.rerun()
+
+    # Display the map section header and plot submitted coordinates
+    st.header("Plots of Coordinats")
+    try:
+        st.map(
+            st.session_state.df,
+            latitude="Latitude_Decimal",
+            longitude="Longitude_Decimal",
+            size="CoordinateUncertaintyInMeters",
+        )
+    except st.errors.StreamlitAPIException:
+        st.error("Not valeid Coordinats")
+
+    # Display the DataFrame formatted as raw CSV text
+    st.code(st.session_state.df.to_csv(index=False), language="csv")
+
+# Button to clear current submissions, award stars based on submission count, and rerun the app
+if st.button("download csv and git stars!", disabled=st.session_state.UUID == 0):
+    st.session_state.pandas_data = []
+    st.session_state.Data_for_map = []
+    st.session_state.listCVS = []
+    st.session_state.stars += st.session_state.UUID * 100
+    st.toast(
+        f"you have been givein ⭐️{st.session_state.UUID * 100} stars",
+        duration="long",
+    )
+    st.session_state.UUID = 0
+    st.rerun()
+
+
 
 with tab2:
     st.title("🕹 Cafe Game")
