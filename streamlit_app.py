@@ -2,6 +2,7 @@ import base64
 import datetime
 import io
 import json
+import os
 import urllib.request
 import zipfile
 
@@ -14,6 +15,10 @@ import streamlit.components.v1 as components
 # ==============================================================================
 
 st.set_page_config(page_title="Cafe Game", page_icon="🕹")
+
+TEMP_DIR = "temp_uploads"
+BACKUP_FILE = os.path.join(TEMP_DIR, "session_backup.json")
+os.makedirs(TEMP_DIR, exist_ok=True)
 
 US_STATES = [
     "Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado",
@@ -29,14 +34,74 @@ US_STATES = [
 ]
 
 # ==============================================================================
-# 2. HELPER FUNCTIONS (REVERSE GEOCODING, ZIP, CAMERA & GPS WIDGETS)
+# 2. DISK PERSISTENCE & HELPER FUNCTIONS
 # ==============================================================================
+
+def save_session_backup(pandas_data: list, stars: int):
+    os.makedirs(TEMP_DIR, exist_ok=True)
+    payload = {
+        "pandas_data": pandas_data,
+        "stars": stars,
+    }
+    with open(BACKUP_FILE, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+
+def load_session_backup():
+    if os.path.exists(BACKUP_FILE):
+        try:
+            with open(BACKUP_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                rows = data.get("pandas_data", [])
+                stars = data.get("stars", 0)
+                if isinstance(rows, list):
+                    return rows, int(stars)
+        except Exception:
+            pass
+    return [], 0
+
+def clear_session_backup():
+    if os.path.exists(BACKUP_FILE):
+        try:
+            os.remove(BACKUP_FILE)
+        except OSError:
+            pass
+
+def save_image_to_disk(filename: str, img_bytes: bytes):
+    if not filename or not img_bytes:
+        return
+    os.makedirs(TEMP_DIR, exist_ok=True)
+    filepath = os.path.join(TEMP_DIR, filename)
+    with open(filepath, "wb") as f:
+        f.write(img_bytes)
+
+def load_images_from_disk(pandas_data: list) -> dict:
+    loaded = {}
+    for row in pandas_data:
+        fname = row.get("ImageFileName", "")
+        if fname:
+            filepath = os.path.join(TEMP_DIR, fname)
+            if os.path.exists(filepath):
+                with open(filepath, "rb") as f:
+                    loaded[fname] = f.read()
+    return loaded
+
+def cleanup_disk_images(active_filenames: set):
+    if not os.path.exists(TEMP_DIR):
+        return
+    for fname in os.listdir(TEMP_DIR):
+        if fname == "session_backup.json":
+            continue
+        if fname not in active_filenames:
+            try:
+                os.remove(os.path.join(TEMP_DIR, fname))
+            except OSError:
+                pass
 
 @st.cache_data(show_spinner=False)
 def lookup_state_and_county(lat: float, lon: float):
     url = (
-        f"https://openstreetmap.org"
-        f"&lat={lat}&lon={lon}&zoom=10&addressdetails=1"
+        f"https://nominatim.openstreetmap.org/reverse?format=json&"
+        f"lat={lat}&lon={lon}&zoom=10&addressdetails=1"
     )
     req = urllib.request.Request(
         url,
@@ -62,7 +127,6 @@ def lookup_state_and_county(lat: float, lon: float):
     except Exception:
         return "", ""
 
-
 def create_submission_zip(df: pd.DataFrame, images_dict: dict) -> bytes:
     zip_buffer = io.BytesIO()
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -72,7 +136,6 @@ def create_submission_zip(df: pd.DataFrame, images_dict: dict) -> bytes:
             zf.writestr(f"images/{filename}", img_bytes)
     zip_buffer.seek(0)
     return zip_buffer.getvalue()
-
 
 def render_gps_autofill_widget():
     gps_html = """
@@ -139,7 +202,6 @@ def render_gps_autofill_widget():
     </script>
     """
     components.html(gps_html, height=82)
-
 
 def render_front_rear_camera(facing_mode: str):
     camera_html = f"""
@@ -209,9 +271,18 @@ def render_front_rear_camera(facing_mode: str):
     </script>
     """
     components.html(camera_html, height=440)
+
 # ==============================================================================
-# 3. SESSION STATE INITIALIZATION & GPS QUERY PARAM SYNC
+# 3. SESSION STATE INITIALIZATION & DISK / GPS SYNC
 # ==============================================================================
+
+if "initialized" not in st.session_state:
+    restored_rows, restored_stars = load_session_backup()
+    st.session_state.pandas_data = restored_rows
+    st.session_state.UUID = len(restored_rows)
+    st.session_state.stars = restored_stars
+    st.session_state.uploaded_images = load_images_from_disk(restored_rows)
+    st.session_state.initialized = True
 
 if "do_not_do" not in st.session_state:
     st.session_state.do_not_do = False
@@ -219,14 +290,6 @@ if "Data_for_map" not in st.session_state:
     st.session_state.Data_for_map = []
 if "df" not in st.session_state:
     st.session_state.df = None
-if "UUID" not in st.session_state:
-    st.session_state.UUID = 0
-if "pandas_data" not in st.session_state:
-    st.session_state.pandas_data = []
-if "stars" not in st.session_state:
-    st.session_state.stars = 0
-if "uploaded_images" not in st.session_state:
-    st.session_state.uploaded_images = {}
 if "gps_banner" not in st.session_state:
     st.session_state.gps_banner = ""
 
@@ -273,7 +336,6 @@ if "lat" in st.query_params and "lon" in st.query_params:
     except (ValueError, TypeError):
         st.query_params.clear()
 
-
 def claim_stars_and_reset():
     earned = st.session_state.UUID * 100
     st.session_state.stars += earned
@@ -283,7 +345,8 @@ def claim_stars_and_reset():
     st.session_state.uploaded_images = {}
     st.session_state.df = None
     st.session_state.UUID = 0
-
+    cleanup_disk_images(set())
+    save_session_backup([], st.session_state.stars)
 
 # ==============================================================================
 # 4. TABS LAYOUT
@@ -471,8 +534,13 @@ with tab1:
         if captured_photo is not None:
             raw_name = getattr(captured_photo, "name", "camera_capture.jpg")
             ext = raw_name.split(".")[-1] if "." in raw_name else "jpg"
-            img_filename = f"UUID_{st.session_state.UUID}_{CommonName.replace(' ', '_')}.{ext}"
-            st.session_state.uploaded_images[img_filename] = captured_photo.getvalue()
+            timestamp_tag = datetime.datetime.now().strftime("%H%M%S")
+            img_filename = (
+                f"UUID_{st.session_state.UUID}_{CommonName.replace(' ', '_')}_{timestamp_tag}.{ext}"
+            )
+            img_bytes = captured_photo.getvalue()
+            st.session_state.uploaded_images[img_filename] = img_bytes
+            save_image_to_disk(img_filename, img_bytes)
 
         new = {
             "UUID": st.session_state.UUID,
@@ -495,6 +563,8 @@ with tab1:
         }
 
         st.session_state.pandas_data.append(new)
+        save_session_backup(st.session_state.pandas_data, st.session_state.stars)
+        st.rerun()
 
     # ==========================================================================
     # 6. DATA TABLE, GALLERY, MAP & ZIP EXPORT
@@ -526,6 +596,8 @@ with tab1:
                 for k, v in st.session_state.uploaded_images.items()
                 if k in active_files
             }
+            cleanup_disk_images(active_files)
+            save_session_backup(st.session_state.pandas_data, st.session_state.stars)
             st.rerun()
 
         if st.session_state.uploaded_images:
