@@ -3,6 +3,7 @@ import datetime
 import io
 import json
 import os
+import shutil
 import urllib.request
 import zipfile
 
@@ -17,7 +18,7 @@ import streamlit.components.v1 as components
 st.set_page_config(page_title="Cafe Game", page_icon="🕹")
 
 TEMP_DIR = "temp_uploads"
-BACKUP_FILE = os.path.join(TEMP_DIR, "session_backup.json")
+BACKUP_JSON = os.path.join(TEMP_DIR, "session_backup.json")
 os.makedirs(TEMP_DIR, exist_ok=True)
 
 US_STATES = [
@@ -34,68 +35,48 @@ US_STATES = [
 ]
 
 # ==============================================================================
-# 2. DISK PERSISTENCE & HELPER FUNCTIONS
+# 2. DISK BACKUP & HELPER FUNCTIONS
 # ==============================================================================
 
-def save_session_backup(pandas_data: list, stars: int):
+def save_session_backup(rows: list, stars: int):
     os.makedirs(TEMP_DIR, exist_ok=True)
-    payload = {
-        "pandas_data": pandas_data,
-        "stars": stars,
-    }
-    with open(BACKUP_FILE, "w", encoding="utf-8") as f:
+    payload = {"pandas_data": rows, "stars": stars}
+    with open(BACKUP_JSON, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2)
 
 def load_session_backup():
-    if os.path.exists(BACKUP_FILE):
+    if os.path.exists(BACKUP_JSON):
         try:
-            with open(BACKUP_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                rows = data.get("pandas_data", [])
-                stars = data.get("stars", 0)
-                if isinstance(rows, list):
-                    return rows, int(stars)
+            with open(BACKUP_JSON, "r", encoding="utf-8") as f:
+                payload = json.load(f)
+            rows = payload.get("pandas_data", [])
+            stars = int(payload.get("stars", 0))
+            return rows, stars
         except Exception:
-            pass
+            return [], 0
     return [], 0
 
-def clear_session_backup():
-    if os.path.exists(BACKUP_FILE):
-        try:
-            os.remove(BACKUP_FILE)
-        except OSError:
-            pass
+def clear_temp_storage():
+    if os.path.exists(TEMP_DIR):
+        shutil.rmtree(TEMP_DIR, ignore_errors=True)
+    os.makedirs(TEMP_DIR, exist_ok=True)
 
 def save_image_to_disk(filename: str, img_bytes: bytes):
-    if not filename or not img_bytes:
-        return
     os.makedirs(TEMP_DIR, exist_ok=True)
-    filepath = os.path.join(TEMP_DIR, filename)
-    with open(filepath, "wb") as f:
+    path = os.path.join(TEMP_DIR, filename)
+    with open(path, "wb") as f:
         f.write(img_bytes)
 
-def load_images_from_disk(pandas_data: list) -> dict:
-    loaded = {}
-    for row in pandas_data:
+def load_images_from_disk(rows: list) -> dict:
+    images = {}
+    for row in rows:
         fname = row.get("ImageFileName", "")
         if fname:
-            filepath = os.path.join(TEMP_DIR, fname)
-            if os.path.exists(filepath):
-                with open(filepath, "rb") as f:
-                    loaded[fname] = f.read()
-    return loaded
-
-def cleanup_disk_images(active_filenames: set):
-    if not os.path.exists(TEMP_DIR):
-        return
-    for fname in os.listdir(TEMP_DIR):
-        if fname == "session_backup.json":
-            continue
-        if fname not in active_filenames:
-            try:
-                os.remove(os.path.join(TEMP_DIR, fname))
-            except OSError:
-                pass
+            path = os.path.join(TEMP_DIR, fname)
+            if os.path.exists(path):
+                with open(path, "rb") as f:
+                    images[fname] = f.read()
+    return images
 
 @st.cache_data(show_spinner=False)
 def lookup_state_and_county(lat: float, lon: float):
@@ -144,19 +125,80 @@ def render_gps_autofill_widget():
             background-color: #1f77b4;
             color: white;
             border: none;
-            padding: 10px 16px;
+            padding: 12px 16px;
             border-radius: 6px;
-            font-size: 14px;
+            font-size: 15px;
             font-weight: 600;
             cursor: pointer;
             width: 100%;
+            touch-action: manipulation;
         ">📍 Auto-Fill GPS, State & County</button>
-        <div id="gps-status" style="margin-top: 6px; font-size: 13px; color: #555;"></div>
+        <div id="gps-status" style="margin-top: 6px; font-size: 13px; color: #555; line-height: 1.4;"></div>
     </div>
 
     <script>
     const btn = document.getElementById('get-gps-btn');
     const status = document.getElementById('gps-status');
+
+    function sendCoordsToStreamlit(lat, lon, acc) {
+        status.style.color = '#2ca02c';
+        status.textContent = `Got (${lat}, ${lon}). Filling inputs...`;
+
+        try {
+            const targetWindow = window.parent || window;
+            const url = new URL(targetWindow.location.href);
+            url.searchParams.set('lat', lat);
+            url.searchParams.set('lon', lon);
+            url.searchParams.set('acc', acc);
+            url.searchParams.set('gps_sync', '1');
+            targetWindow.history.replaceState({}, '', url.toString());
+            targetWindow.location.reload();
+        } catch (err) {
+            const fallbackUrl = new URL(window.location.href);
+            fallbackUrl.searchParams.set('lat', lat);
+            fallbackUrl.searchParams.set('lon', lon);
+            fallbackUrl.searchParams.set('acc', acc);
+            fallbackUrl.searchParams.set('gps_sync', '1');
+            window.location.href = fallbackUrl.toString();
+        }
+    }
+
+    function requestLocation(highAccuracy) {
+        navigator.geolocation.getCurrentPosition(
+            (pos) => {
+                const lat = pos.coords.latitude.toFixed(6);
+                const lon = pos.coords.longitude.toFixed(6);
+                const acc = Math.min(13, Math.max(1, Math.round(pos.coords.accuracy || 5)));
+                sendCoordsToStreamlit(lat, lon, acc);
+            },
+            (err) => {
+                // Retry once with standard accuracy if high-accuracy GPS times out or fails on mobile
+                if (highAccuracy && (err.code === 2 || err.code === 3)) {
+                    status.style.color = '#555';
+                    status.textContent = 'High-accuracy GPS slow, retrying with network location...';
+                    requestLocation(false);
+                    return;
+                }
+
+                status.style.color = '#d9534f';
+                if (!window.isSecureContext) {
+                    status.innerHTML = 'GPS requires an <b>HTTPS</b> connection on mobile browsers. Open this app via an HTTPS URL or enter coordinates manually.';
+                } else if (err.code === 1) {
+                    status.innerHTML =
+                        '<b>Location permission denied on mobile.</b><br>' +
+                        '1. Ensure you are viewing the app directly (not inside an embedded preview frame).<br>' +
+                        '2. Enable Location Services in your phone Settings and allow Location for this site in your browser address bar (lock/tune icon -> Permissions -> Location -> Allow).';
+                } else {
+                    status.textContent = `GPS unavailable (${err.message}). Try stepping near a window or enter coordinates manually.`;
+                }
+            },
+            {
+                enableHighAccuracy: highAccuracy,
+                timeout: highAccuracy ? 10000 : 12000,
+                maximumAge: 30000
+            }
+        );
+    }
 
     btn.addEventListener('click', () => {
         if (!navigator.geolocation) {
@@ -165,43 +207,12 @@ def render_gps_autofill_widget():
             return;
         }
         status.style.color = '#555';
-        status.textContent = 'Requesting device GPS location...';
-
-        navigator.geolocation.getCurrentPosition(
-            (pos) => {
-                const lat = pos.coords.latitude.toFixed(6);
-                const lon = pos.coords.longitude.toFixed(6);
-                const acc = Math.min(13, Math.max(1, Math.round(pos.coords.accuracy || 5)));
-
-                status.style.color = '#2ca02c';
-                status.textContent = `Got (${lat}, ${lon}). Filling inputs...`;
-
-                try {
-                    const targetWindow = window.parent || window;
-                    const url = new URL(targetWindow.location.href);
-                    url.searchParams.set('lat', lat);
-                    url.searchParams.set('lon', lon);
-                    url.searchParams.set('acc', acc);
-                    targetWindow.history.replaceState({}, '', url.toString());
-                    targetWindow.location.reload();
-                } catch (err) {
-                    const fallbackUrl = new URL(window.location.href);
-                    fallbackUrl.searchParams.set('lat', lat);
-                    fallbackUrl.searchParams.set('lon', lon);
-                    fallbackUrl.searchParams.set('acc', acc);
-                    window.location.href = fallbackUrl.toString();
-                }
-            },
-            (err) => {
-                status.style.color = '#d9534f';
-                status.textContent = `GPS blocked or unavailable: ${err.message}`;
-            },
-            { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-        );
+        status.textContent = 'Requesting device GPS permission...';
+        requestLocation(true);
     });
     </script>
     """
-    components.html(gps_html, height=82)
+    components.html(gps_html, height=130)
 
 def render_front_rear_camera(facing_mode: str):
     camera_html = f"""
@@ -264,7 +275,7 @@ def render_front_rear_camera(facing_mode: str):
         preview.src = dataUrl;
         preview.style.display = 'block';
         msg.style.color = "#2ca02c";
-        msg.textContent = "Photo captured! Copy/save or use Standard Camera for automatic form attachment.";
+        msg.textContent = "Photo captured! Save image or use Standard Camera for automatic attachment.";
     }});
 
     startCam();
@@ -273,15 +284,28 @@ def render_front_rear_camera(facing_mode: str):
     components.html(camera_html, height=440)
 
 # ==============================================================================
-# 3. SESSION STATE INITIALIZATION & DISK / GPS SYNC
+# 3. SESSION STATE INITIALIZATION & GPS QUERY PARAM SYNC
 # ==============================================================================
 
+is_gps_reload = (
+    st.query_params.get("gps_sync") == "1"
+    or ("lat" in st.query_params and "lon" in st.query_params)
+)
+
+# Fresh app launch: clear leftover disk backup so stars and table start cleanly at 0
 if "initialized" not in st.session_state:
-    restored_rows, restored_stars = load_session_backup()
-    st.session_state.pandas_data = restored_rows
-    st.session_state.UUID = len(restored_rows)
-    st.session_state.stars = restored_stars
-    st.session_state.uploaded_images = load_images_from_disk(restored_rows)
+    if is_gps_reload:
+        restored_rows, restored_stars = load_session_backup()
+        st.session_state.pandas_data = restored_rows
+        st.session_state.UUID = len(restored_rows)
+        st.session_state.stars = restored_stars
+        st.session_state.uploaded_images = load_images_from_disk(restored_rows)
+    else:
+        clear_temp_storage()
+        st.session_state.pandas_data = []
+        st.session_state.UUID = 0
+        st.session_state.stars = 0
+        st.session_state.uploaded_images = {}
     st.session_state.initialized = True
 
 if "do_not_do" not in st.session_state:
@@ -345,7 +369,7 @@ def claim_stars_and_reset():
     st.session_state.uploaded_images = {}
     st.session_state.df = None
     st.session_state.UUID = 0
-    cleanup_disk_images(set())
+    clear_temp_storage()
     save_session_backup([], st.session_state.stars)
 
 # ==============================================================================
@@ -534,10 +558,7 @@ with tab1:
         if captured_photo is not None:
             raw_name = getattr(captured_photo, "name", "camera_capture.jpg")
             ext = raw_name.split(".")[-1] if "." in raw_name else "jpg"
-            timestamp_tag = datetime.datetime.now().strftime("%H%M%S")
-            img_filename = (
-                f"UUID_{st.session_state.UUID}_{CommonName.replace(' ', '_')}_{timestamp_tag}.{ext}"
-            )
+            img_filename = f"UUID_{st.session_state.UUID}_{CommonName.replace(' ', '_')}.{ext}"
             img_bytes = captured_photo.getvalue()
             st.session_state.uploaded_images[img_filename] = img_bytes
             save_image_to_disk(img_filename, img_bytes)
@@ -596,7 +617,6 @@ with tab1:
                 for k, v in st.session_state.uploaded_images.items()
                 if k in active_files
             }
-            cleanup_disk_images(active_files)
             save_session_backup(st.session_state.pandas_data, st.session_state.stars)
             st.rerun()
 
