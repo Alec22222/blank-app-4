@@ -1,22 +1,218 @@
-# Standard library imports for handling dates/times, byte streams, base64 decoding, and ZIP archives
 import base64
 import datetime
 import io
+import json
+import urllib.request
 import zipfile
 
-# Third-party library imports for data manipulation and the web UI
-import pandas as pd  # Imported for creating and managing tabular data (DataFrames)
-import streamlit as st  # Imported to build and render the interactive web application interface
-import streamlit.components.v1 as components  # Imported for custom HTML/JS front/rear camera capture
+import pandas as pd
+import streamlit as st
+import streamlit.components.v1 as components
 
 # ==============================================================================
-# 1. APP CONFIGURATION & SESSION STATE INITIALIZATION
+# 1. APP CONFIGURATION & CONSTANTS
 # ==============================================================================
 
-# Configure the browser tab's title and favicon. Must be the first Streamlit command.
 st.set_page_config(page_title="Cafe Game", page_icon="🕹")
 
-# Initialize session state variables so data persists across Streamlit reruns
+US_STATES = [
+    "Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado",
+    "Connecticut", "Delaware", "Florida", "Georgia", "Hawaii", "Idaho",
+    "Illinois", "Indiana", "Iowa", "Kansas", "Kentucky", "Louisiana",
+    "Maine", "Maryland", "Massachusetts", "Michigan", "Minnesota",
+    "Mississippi", "Missouri", "Montana", "Nebraska", "Nevada",
+    "New Hampshire", "New Jersey", "New Mexico", "New York",
+    "North Carolina", "North Dakota", "Ohio", "Oklahoma", "Oregon",
+    "Pennsylvania", "Rhode Island", "South Carolina", "South Dakota",
+    "Tennessee", "Texas", "Utah", "Vermont", "Virginia", "Washington",
+    "West Virginia", "Wisconsin", "Wyoming",
+]
+
+# ==============================================================================
+# 2. HELPER FUNCTIONS (REVERSE GEOCODING, ZIP, CAMERA & GPS WIDGETS)
+# ==============================================================================
+
+@st.cache_data(show_spinner=False)
+def lookup_state_and_county(lat: float, lon: float):
+    url = (
+        f"https://openstreetmap.org"
+        f"&lat={lat}&lon={lon}&zoom=10&addressdetails=1"
+    )
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "CafeGamePlantMapper/1.0"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            address = data.get("address", {})
+            state = address.get("state", "")
+            raw_county = (
+                address.get("county")
+                or address.get("parish")
+                or address.get("borough")
+                or address.get("city")
+                or ""
+            )
+            for suffix in [" County", " Parish", " Borough", " Census Area", " Municipality"]:
+                if raw_county.endswith(suffix):
+                    raw_county = raw_county[: -len(suffix)]
+                    break
+            return state, raw_county.strip()
+    except Exception:
+        return "", ""
+
+
+def create_submission_zip(df: pd.DataFrame, images_dict: dict) -> bytes:
+    zip_buffer = io.BytesIO()
+    with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        csv_bytes = df.to_csv(index=False).encode("utf-8")
+        zf.writestr("cafe_game_data.csv", csv_bytes)
+        for filename, img_bytes in images_dict.items():
+            zf.writestr(f"images/{filename}", img_bytes)
+    zip_buffer.seek(0)
+    return zip_buffer.getvalue()
+
+
+def render_gps_autofill_widget():
+    gps_html = """
+    <div style="font-family: sans-serif; margin-bottom: 6px;">
+        <button id="get-gps-btn" type="button" style="
+            background-color: #1f77b4;
+            color: white;
+            border: none;
+            padding: 10px 16px;
+            border-radius: 6px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            width: 100%;
+        ">📍 Auto-Fill GPS, State & County</button>
+        <div id="gps-status" style="margin-top: 6px; font-size: 13px; color: #555;"></div>
+    </div>
+
+    <script>
+    const btn = document.getElementById('get-gps-btn');
+    const status = document.getElementById('gps-status');
+
+    btn.addEventListener('click', () => {
+        if (!navigator.geolocation) {
+            status.style.color = '#d9534f';
+            status.textContent = 'Geolocation is not supported by your browser.';
+            return;
+        }
+        status.style.color = '#555';
+        status.textContent = 'Requesting device GPS location...';
+
+        navigator.geolocation.getCurrentPosition(
+            (pos) => {
+                const lat = pos.coords.latitude.toFixed(6);
+                const lon = pos.coords.longitude.toFixed(6);
+                const acc = Math.min(13, Math.max(1, Math.round(pos.coords.accuracy || 5)));
+
+                status.style.color = '#2ca02c';
+                status.textContent = `Got (${lat}, ${lon}). Filling inputs...`;
+
+                try {
+                    const targetWindow = window.parent || window;
+                    const url = new URL(targetWindow.location.href);
+                    url.searchParams.set('lat', lat);
+                    url.searchParams.set('lon', lon);
+                    url.searchParams.set('acc', acc);
+                    targetWindow.history.replaceState({}, '', url.toString());
+                    targetWindow.location.reload();
+                } catch (err) {
+                    const fallbackUrl = new URL(window.location.href);
+                    fallbackUrl.searchParams.set('lat', lat);
+                    fallbackUrl.searchParams.set('lon', lon);
+                    fallbackUrl.searchParams.set('acc', acc);
+                    window.location.href = fallbackUrl.toString();
+                }
+            },
+            (err) => {
+                status.style.color = '#d9534f';
+                status.textContent = `GPS blocked or unavailable: ${err.message}`;
+            },
+            { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+        );
+    });
+    </script>
+    """
+    components.html(gps_html, height=82)
+
+
+def render_front_rear_camera(facing_mode: str):
+    camera_html = f"""
+    <div style="font-family: sans-serif; border: 1px solid #ddd; border-radius: 8px; padding: 10px; background: #fafafa;">
+        <video id="cam-video" autoplay playsinline style="width: 100%; max-height: 300px; border-radius: 6px; background: #000; display: block;"></video>
+        <canvas id="cam-canvas" style="display: none;"></canvas>
+        <div style="display: flex; gap: 8px; margin-top: 8px;">
+            <button id="start-btn" type="button" style="flex:1; padding: 8px; border-radius: 5px; border: 1px solid #ccc; cursor: pointer;">Start Camera</button>
+            <button id="snap-btn" type="button" style="flex:1; padding: 8px; border-radius: 5px; border: none; background: #ff4b4b; color: white; font-weight: 600; cursor: pointer;">Capture Photo</button>
+            <button id="stop-btn" type="button" style="flex:1; padding: 8px; border-radius: 5px; border: 1px solid #ccc; cursor: pointer;">Stop</button>
+        </div>
+        <div id="cam-msg" style="font-size: 12px; color: #555; margin-top: 6px;">Camera ready ({facing_mode}). Click Start Camera if preview is blank.</div>
+        <img id="snap-preview" style="display:none; width: 100%; max-height: 220px; object-fit: contain; margin-top: 8px; border-radius: 6px; border: 2px solid #2ca02c;" />
+    </div>
+
+    <script>
+    const video = document.getElementById('cam-video');
+    const canvas = document.getElementById('cam-canvas');
+    const msg = document.getElementById('cam-msg');
+    const preview = document.getElementById('snap-preview');
+    let stream = null;
+
+    async function startCam() {{
+        if (stream) {{
+            stream.getTracks().forEach(t => t.stop());
+        }}
+        try {{
+            stream = await navigator.mediaDevices.getUserMedia({{
+                video: {{ facingMode: "{facing_mode}" }},
+                audio: false
+            }});
+            video.srcObject = stream;
+            msg.textContent = "Live preview active (" + "{facing_mode}" + ").";
+        }} catch (e) {{
+            msg.style.color = "#d9534f";
+            msg.textContent = "Camera error: " + e.message;
+        }}
+    }}
+
+    document.getElementById('start-btn').addEventListener('click', startCam);
+
+    document.getElementById('stop-btn').addEventListener('click', () => {{
+        if (stream) {{
+            stream.getTracks().forEach(t => t.stop());
+            video.srcObject = null;
+            msg.textContent = "Camera stopped.";
+        }}
+    }});
+
+    document.getElementById('snap-btn').addEventListener('click', () => {{
+        if (!video.videoWidth) {{
+            msg.style.color = "#d9534f";
+            msg.textContent = "Start the camera first before capturing.";
+            return;
+        }}
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        canvas.getContext('2d').drawImage(video, 0, 0);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+        preview.src = dataUrl;
+        preview.style.display = 'block';
+        msg.style.color = "#2ca02c";
+        msg.textContent = "Photo captured! Copy/save or use Standard Camera for automatic form attachment.";
+    }});
+
+    startCam();
+    </script>
+    """
+    components.html(camera_html, height=440)
+# ==============================================================================
+# 3. SESSION STATE INITIALIZATION & GPS QUERY PARAM SYNC
+# ==============================================================================
+
 if "do_not_do" not in st.session_state:
     st.session_state.do_not_do = False
 if "Data_for_map" not in st.session_state:
@@ -29,155 +225,74 @@ if "pandas_data" not in st.session_state:
     st.session_state.pandas_data = []
 if "stars" not in st.session_state:
     st.session_state.stars = 0
-# Store captured/uploaded image bytes keyed by their generated filename
 if "uploaded_images" not in st.session_state:
     st.session_state.uploaded_images = {}
-# Store the latest photo captured from the custom Front/Rear camera widget
-if "custom_camera_bytes" not in st.session_state:
-    st.session_state.custom_camera_bytes = None
-if "custom_camera_id" not in st.session_state:
-    st.session_state.custom_camera_id = None
+if "gps_banner" not in st.session_state:
+    st.session_state.gps_banner = ""
 
-# Callback function that runs right after the ZIP download is triggered
+# Widget-bound session state keys
+if "state_input" not in st.session_state:
+    st.session_state.state_input = "Alabama"
+if "county_input" not in st.session_state:
+    st.session_state.county_input = ""
+if "lat_input" not in st.session_state:
+    st.session_state.lat_input = 0.0
+if "lon_input" not in st.session_state:
+    st.session_state.lon_input = 0.0
+if "acc_input" not in st.session_state:
+    st.session_state.acc_input = 5
+
+# Process incoming GPS query parameters and write directly to widget keys
+if "lat" in st.query_params and "lon" in st.query_params:
+    try:
+        parsed_lat = float(st.query_params["lat"])
+        parsed_lon = float(st.query_params["lon"])
+        parsed_acc = int(float(st.query_params.get("acc", 5)))
+        parsed_acc = min(13, max(1, parsed_acc))
+
+        detected_state, detected_county = lookup_state_and_county(
+            parsed_lat, parsed_lon
+        )
+
+        st.session_state.lat_input = parsed_lat
+        st.session_state.lon_input = parsed_lon
+        st.session_state.acc_input = parsed_acc
+
+        if detected_state in US_STATES:
+            st.session_state.state_input = detected_state
+        if detected_county:
+            st.session_state.county_input = detected_county
+
+        loc_label = f"{detected_county}, {detected_state}".strip(", ")
+        st.session_state.gps_banner = (
+            f"GPS locked: ({parsed_lat:.6f}, {parsed_lon:.6f}) | "
+            f"Accuracy: ~{parsed_acc}m"
+            + (f" | Location: {loc_label}" if loc_label else "")
+        )
+        st.query_params.clear()
+    except (ValueError, TypeError):
+        st.query_params.clear()
+
+
 def claim_stars_and_reset():
     earned = st.session_state.UUID * 100
     st.session_state.stars += earned
-    st.toast(
-        f"you have been givein ⭐️{earned} stars",
-        duration="long",
-    )
+    st.toast(f"you have been givein ⭐️{earned} stars", duration="long")
     st.session_state.pandas_data = []
     st.session_state.Data_for_map = []
+    st.session_state.uploaded_images = {}
     st.session_state.df = None
     st.session_state.UUID = 0
-    st.session_state.uploaded_images = {}
-    st.session_state.custom_camera_bytes = None
-    st.session_state.custom_camera_id = None
 
-# Helper function to bundle cafe_game_data.csv and all captured/uploaded photos into one ZIP
-def create_submission_zip(df, images_dict):
-    zip_buffer = io.BytesIO()
-    with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-        # Write the CSV table at the root of the ZIP archive
-        csv_bytes = df.to_csv(index=False).encode("utf-8")
-        zf.writestr("cafe_game_data.csv", csv_bytes)
-
-        # Write each captured/uploaded image inside an images/ folder in the ZIP
-        for filename, img_bytes in images_dict.items():
-            zf.writestr(f"images/{filename}", img_bytes)
-
-    zip_buffer.seek(0)
-    return zip_buffer.getvalue()
-
-# Helper component rendering an HTML5 camera with Front/Rear toggle (no extra pip packages needed)
-def front_rear_camera_widget(facing_mode="environment"):
-    html_code = f"""
-    <div style="font-family: sans-serif; border: 1px solid #444; border-radius: 10px; padding: 12px; background: #1e1e1e; color: white;">
-        <div style="display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap;">
-            <button id="startBtn" type="button" style="padding: 8px 14px; border-radius: 6px; border: none; background: #2e7d32; color: white; font-weight: bold; cursor: pointer;">
-                📷 Start Camera
-            </button>
-            <button id="snapBtn" type="button" disabled style="padding: 8px 14px; border-radius: 6px; border: none; background: #1976d2; color: white; font-weight: bold; cursor: pointer; opacity: 0.5;">
-                📸 Capture Photo
-            </button>
-            <button id="stopBtn" type="button" disabled style="padding: 8px 14px; border-radius: 6px; border: none; background: #c62828; color: white; font-weight: bold; cursor: pointer; opacity: 0.5;">
-                ⏹ Stop
-            </button>
-        </div>
-        <p id="statusMsg" style="font-size: 13px; color: #ccc; margin: 4px 0 8px 0;">
-            Selected lens: <b>{"Rear (Environment)" if facing_mode == "environment" else "Front (Selfie)"}</b>. Click "Start Camera" to begin.
-        </p>
-        <video id="video" autoplay playsinline style="width: 100%; max-height: 320px; border-radius: 8px; background: #000; display: none;"></video>
-        <canvas id="canvas" style="display: none;"></canvas>
-        <img id="preview" style="width: 100%; max-height: 320px; object-fit: contain; border-radius: 8px; margin-top: 8px; display: none;" />
-    </div>
-
-    <script>
-        const video = document.getElementById('video');
-        const canvas = document.getElementById('canvas');
-        const preview = document.getElementById('preview');
-        const startBtn = document.getElementById('startBtn');
-        const snapBtn = document.getElementById('snapBtn');
-        const stopBtn = document.getElementById('stopBtn');
-        const statusMsg = document.getElementById('statusMsg');
-        let currentStream = null;
-
-        function stopStream() {{
-            if (currentStream) {{
-                currentStream.getTracks().forEach(track => track.stop());
-                currentStream = null;
-            }}
-            video.style.display = 'none';
-            snapBtn.disabled = true;
-            snapBtn.style.opacity = '0.5';
-            stopBtn.disabled = true;
-            stopBtn.style.opacity = '0.5';
-        }}
-
-        startBtn.onclick = async () => {{
-            stopStream();
-            statusMsg.textContent = "Requesting camera access...";
-            try {{
-                const constraints = {{
-                    video: {{
-                        facingMode: {{ ideal: "{facing_mode}" }},
-                        width: {{ ideal: 1280 }},
-                        height: {{ ideal: 720 }}
-                    }},
-                    audio: false
-                }};
-                currentStream = await navigator.mediaDevices.getUserMedia(constraints);
-                video.srcObject = currentStream;
-                video.style.display = 'block';
-                preview.style.display = 'none';
-                snapBtn.disabled = false;
-                snapBtn.style.opacity = '1';
-                stopBtn.disabled = false;
-                stopBtn.style.opacity = '1';
-                statusMsg.textContent = "Camera active! Frame the plant and click Capture Photo.";
-            }} catch (err) {{
-                statusMsg.textContent = "Camera error: " + err.message + " (Ensure browser camera permission is allowed).";
-            }}
-        }};
-
-        snapBtn.onclick = () => {{
-            if (!currentStream) return;
-            canvas.width = video.videoWidth || 640;
-            canvas.height = video.videoHeight || 480;
-            const ctx = canvas.getContext('2d');
-            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-            const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-            preview.src = dataUrl;
-            preview.style.display = 'block';
-            stopStream();
-            statusMsg.textContent = "Photo captured! Ready to submit below.";
-
-            // Send the captured base64 image back to Streamlit via query params / parent window message
-            window.parent.postMessage({{
-                isStreamlitMessage: true,
-                type: "streamlit:setComponentValue",
-                value: dataUrl
-            }}, "*");
-        }};
-
-        stopBtn.onclick = () => {{
-            stopStream();
-            statusMsg.textContent = "Camera stopped.";
-        }};
-    </script>
-    """
-    return components.html(html_code, height=430)
 
 # ==============================================================================
-# 2. TABS LAYOUT
+# 4. TABS LAYOUT
 # ==============================================================================
 
 tab1, tab2 = st.tabs(["Git more stars", "Play Cafe Game"])
 
 with tab1:
-    # Display the main title and an introductory overview of the application
     st.title("🕹 Cafe Game")
-
     cl1, cl2, cl3, cl4 = st.columns(4)
 
     st.markdown(
@@ -189,10 +304,7 @@ with tab1:
 
     cl1.info(f"⭐️{st.session_state.stars}")
 
-    # Display a medium-sized section header titled "how to use"
     st.header("how to use")
-
-    # Display instructional text explaining how the user earns points and how submissions are verified
     st.markdown(
         """go to add a Submission for ⭐️100. enter the promts and continue 
     do not worry all this data is chacked by hand. to play the game shwich the tab to 'Play Cafe Game' """
@@ -210,64 +322,56 @@ with tab1:
     else:
         st.image("images/cafe_best.jpg")
 
-    # ==============================================================================
-    # 3. ADD NEW (FORM INPUT + FRONT/REAR CAMERA OR FILE UPLOAD) - INSIDE TAB 1
-    # ==============================================================================
+    # ==========================================================================
+    # 5. ADD NEW SUBMISSION (GPS, CAMERA & FORM)
+    # ==========================================================================
 
     st.header("add a Submission for ⭐️100")
 
-    # Place photo capture/upload outside st.form so toggling Front/Rear lens updates immediately
-    st.subheader("Plant Photo (Required)")
-    photo_source = st.radio(
-        "Choose how to add your plant photo:",
+    if st.session_state.gps_banner:
+        st.success(st.session_state.gps_banner)
+
+    render_gps_autofill_widget()
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Detected Latitude", f"{st.session_state.lat_input:.6f}")
+    c2.metric("Detected Longitude", f"{st.session_state.lon_input:.6f}")
+    c3.metric("Uncertainty (m)", f"{st.session_state.acc_input} m")
+
+    photo_mode = st.radio(
+        "Choose photo input method",
         [
-            "Front / Rear Camera Toggle",
             "Standard Streamlit Camera",
+            "Front / Rear Camera Toggle",
             "Upload an Image File",
         ],
         horizontal=True,
     )
 
     captured_photo = None
-    uploaded_photo = None
-
-    if photo_source == "Front / Rear Camera Toggle":
+    if photo_mode == "Standard Streamlit Camera":
+        captured_photo = st.camera_input("Take a picture of the plant")
+    elif photo_mode == "Front / Rear Camera Toggle":
         lens_choice = st.radio(
-            "Select Camera Lens:",
+            "Select Camera Lens",
             ["Rear Camera (Environment)", "Front Camera (Selfie)"],
             horizontal=True,
         )
-        facing_mode = (
-            "environment" if "Rear" in lens_choice else "user"
-        )
-        # Render custom HTML5 camera with chosen facingMode; returns dataUrl if captured
-        cam_result = front_rear_camera_widget(facing_mode=facing_mode)
-
-        # Fallback manual sync if component return value is a base64 image string
-        if isinstance(cam_result, str) and cam_result.startswith("data:image/jpeg;base64,"):
-            b64_str = cam_result.split(",", 1)[1]
-            st.session_state.custom_camera_bytes = base64.b64decode(b64_str)
-
-        # Also offer standard camera fallback notice in case browser blocks iframe postMessage
-        if st.session_state.custom_camera_bytes is not None:
-            st.success("✅ Custom camera photo captured and ready for submission!")
-
-    elif photo_source == "Standard Streamlit Camera":
-        captured_photo = st.camera_input("Take a picture of the plant")
-
-    else:
-        uploaded_photo = st.file_uploader(
-            "Upload a picture of the plant",
+        facing = "environment" if "Rear" in lens_choice else "user"
+        render_front_rear_camera(facing)
+        captured_photo = st.file_uploader(
+            "Attach captured photo (or select from gallery)",
             type=["jpg", "jpeg", "png"],
-            help="Attach a clear photo of the observed plant for verification.",
+        )
+    else:
+        captured_photo = st.file_uploader(
+            "Upload a plant photo",
+            type=["jpg", "jpeg", "png"],
         )
 
-    # Wrap text/dropdown inputs in st.form so the app waits until the user clicks Submit
-    with st.form("git_plant_info_form", clear_on_submit=True):
-        # Create a single-line text box for the user to type their name
+    with st.form("git_plant_info_form"):
         Reporter = st.text_input("enter yore name")
 
-        # Create a dropdown menu for the organization or entity type that owns the report
         ReportOwnershipID = st.selectbox(
             "put in yore ReportOwnershipID (If known, the owner of the data)",
             [
@@ -291,7 +395,6 @@ with tab1:
             ],
         )
 
-        # Define a list of common names for invasive or notable plant species
         plant_names = [
             "Chinese privet",
             "Japanese honeysuckle",
@@ -305,7 +408,6 @@ with tab1:
             "leatherleaf mahonia",
         ]
 
-        # Define a parallel list of Latin scientific names matching plant_names by index
         plant_scientific = [
             "Ligustrum sinense",
             "Lonicera japonica",
@@ -319,168 +421,93 @@ with tab1:
             "Mahonia bealei",
         ]
 
-        # Initialize ScientificName as None before searching for a match
-        ScientificName = None
-
-        # Create a dropdown menu populated with the common plant names
         CommonName = st.selectbox("slect plant CommonName", plant_names)
+        ScientificName = plant_scientific[plant_names.index(CommonName)]
 
-        # Loop through every index position in plant_names to find the matching scientific name
-        for i in range(len(plant_names)):
-            if plant_names[i] == CommonName:
-                ScientificName = plant_scientific[i]
-            else:
-                continue
-
-        # Create radio buttons so the user can choose whether the plant was Detected or Undetected
         OccurrenceStatus = st.radio(
             "slect Occurrence Status", ["Detected", "Undetected"]
         )
 
-        # Create a dropdown menu containing all 50 US states for the user to select their location
         State = st.selectbox(
             "slect the state you are in",
-            [
-                "Alabama",
-                "Alaska",
-                "Arizona",
-                "Arkansas",
-                "California",
-                "Colorado",
-                "Connecticut",
-                "Delaware",
-                "Florida",
-                "Georgia",
-                "Hawaii",
-                "Idaho",
-                "Illinois",
-                "Indiana",
-                "Iowa",
-                "Kansas",
-                "Kentucky",
-                "Louisiana",
-                "Maine",
-                "Maryland",
-                "Massachusetts",
-                "Michigan",
-                "Minnesota",
-                "Mississippi",
-                "Missouri",
-                "Montana",
-                "Nebraska",
-                "Nevada",
-                "New Hampshire",
-                "New Jersey",
-                "New Mexico",
-                "New York",
-                "North Carolina",
-                "North Dakota",
-                "Ohio",
-                "Oklahoma",
-                "Oregon",
-                "Pennsylvania",
-                "Rhode Island",
-                "South Carolina",
-                "South Dakota",
-                "Tennessee",
-                "Texas",
-                "Utah",
-                "Vermont",
-                "Virginia",
-                "Washington",
-                "West Virginia",
-                "Wisconsin",
-                "Wyoming",
-            ],
+            US_STATES,
+            key="state_input",
         )
 
-        # Create a text input box for the user to type the name of their county
-        County = st.text_input("enter the name of the conty that you are in")
+        County = st.text_input(
+            "enter the name of the conty that you are in",
+            key="county_input",
+        )
 
-        # Create numeric inputs for GPS coordinates and a dropdown for uncertainty radius in meters
-        Latitude_Decimal = st.number_input("Enter your Latitude", value=None)
-        Longitude_Decimal = st.number_input("Enter your Longitude", value=None)
+        Latitude_Decimal = st.number_input(
+            "Enter your Latitude",
+            format="%.6f",
+            step=0.000001,
+            key="lat_input",
+        )
+
+        Longitude_Decimal = st.number_input(
+            "Enter your Longitude",
+            format="%.6f",
+            step=0.000001,
+            key="lon_input",
+        )
+
         CoordinateUncertaintyInMeters = st.selectbox(
-            "Enter your Coordinate Uncertainty In Meters", range(1, 14)
+            "Enter your Coordinate Uncertainty In Meters",
+            list(range(1, 14)),
+            key="acc_input",
         )
 
-        # Render the submit button at the bottom of the form
         submitted = st.form_submit_button("submit")
 
-    # Execute this block only when the form's Submit button is clicked
     if submitted:
-        # Determine active image bytes depending on selected source
-        active_bytes = None
-        orig_name = "plant_capture.jpg"
+        st.session_state.do_not_do = False
+        ObservationDate = datetime.datetime.now().strftime("%m/%d/%Y")
 
-        if photo_source == "Front / Rear Camera Toggle" and st.session_state.custom_camera_bytes is not None:
-            active_bytes = st.session_state.custom_camera_bytes
-            orig_name = "custom_camera.jpg"
-        elif photo_source == "Standard Streamlit Camera" and captured_photo is not None:
-            active_bytes = captured_photo.getvalue()
-            orig_name = captured_photo.name
-        elif photo_source == "Upload an Image File" and uploaded_photo is not None:
-            active_bytes = uploaded_photo.getvalue()
-            orig_name = uploaded_photo.name
+        st.session_state.UUID += 1
+        img_filename = ""
 
-        if active_bytes is None:
-            st.warning("Please take a photo or upload an image before submitting!")
-        else:
-            st.session_state.do_not_do = False
+        if captured_photo is not None:
+            raw_name = getattr(captured_photo, "name", "camera_capture.jpg")
+            ext = raw_name.split(".")[-1] if "." in raw_name else "jpg"
+            img_filename = f"UUID_{st.session_state.UUID}_{CommonName.replace(' ', '_')}.{ext}"
+            st.session_state.uploaded_images[img_filename] = captured_photo.getvalue()
 
-            # Get today's date from the system clock and format it as MM/DD/YYYY
-            ObservationDate = datetime.datetime.now().strftime("%m/%d/%Y")
+        new = {
+            "UUID": st.session_state.UUID,
+            "Reporter": Reporter,
+            "ReportOwnershipID": ReportOwnershipID,
+            "ScientificName": ScientificName,
+            "CommonName": CommonName,
+            "RecordBasis": "Still Image",
+            "OccurrenceStatus": OccurrenceStatus,
+            "ManagementStatus": "None",
+            "ObservationDate": ObservationDate,
+            "Country": "USA",
+            "State": State,
+            "County": County,
+            "Latitude_Decimal": Latitude_Decimal,
+            "Longitude_Decimal": Longitude_Decimal,
+            "NADatum": "WGS84",
+            "CoordinateUncertaintyInMeters": CoordinateUncertaintyInMeters,
+            "ImageFileName": img_filename,
+        }
 
-            # Increment the unique ID counter and build a dictionary for the new submission row
-            st.session_state.UUID += 1
+        st.session_state.pandas_data.append(new)
 
-            # Create a unique filename to link the image to this row in the CSV and ZIP
-            safe_filename = f"UUID_{st.session_state.UUID}_{orig_name}"
-            st.session_state.uploaded_images[safe_filename] = active_bytes
-
-            # Reset custom camera buffer after saving so the next entry requires a fresh photo
-            st.session_state.custom_camera_bytes = None
-
-            new = {
-                "UUID": st.session_state.UUID,
-                "Reporter": Reporter,
-                "ReportOwnershipID": ReportOwnershipID,
-                "ScientificName": ScientificName,
-                "CommonName": CommonName,
-                "RecordBasis": "Still Image",
-                "OccurrenceStatus": OccurrenceStatus,
-                "ManagementStatus": "None",
-                "ObservationDate": ObservationDate,
-                "Country": "USA",
-                "State": State,
-                "County": County,
-                "Latitude_Decimal": Latitude_Decimal,
-                "Longitude_Decimal": Longitude_Decimal,
-                "NADatum": "WGS84",
-                "CoordinateUncertaintyInMeters": CoordinateUncertaintyInMeters,
-                "ImageFileName": safe_filename,
-            }
-
-            # Append the new dictionary entry to the session state list
-            st.session_state.pandas_data.append(new)
-            st.success(f"Submission #{st.session_state.UUID} added with photo `{safe_filename}`!")
-
-    # ==============================================================================
-    # 4. DATA TABLE, IMAGE PREVIEW, MAP & ZIP DOWNLOAD - INSIDE TAB 1
-    # ==============================================================================
+    # ==========================================================================
+    # 6. DATA TABLE, GALLERY, MAP & ZIP EXPORT
+    # ==========================================================================
 
     if st.session_state.pandas_data:
         clolum_names = list(st.session_state.pandas_data[0].keys())
-
-        # Build the DataFrame from the current list of submissions
         st.session_state.df = pd.DataFrame(st.session_state.pandas_data)
 
-        # Store the updated DataFrame directly back into st.session_state.df when rows are deleted
         st.session_state.df = st.data_editor(
             st.session_state.df, num_rows="delete", disabled=clolum_names
         )
 
-        # Sync st.session_state.pandas_data, UUID, and uploaded_images if rows were deleted
         if (
             st.session_state.df.to_dict(orient="records")
             != st.session_state.pandas_data
@@ -489,27 +516,26 @@ with tab1:
                 orient="records"
             )
             st.session_state.UUID = len(st.session_state.pandas_data)
-            valid_files = {
-                row["ImageFileName"] for row in st.session_state.pandas_data
+            active_files = {
+                row["ImageFileName"]
+                for row in st.session_state.pandas_data
+                if row.get("ImageFileName")
             }
             st.session_state.uploaded_images = {
                 k: v
                 for k, v in st.session_state.uploaded_images.items()
-                if k in valid_files
+                if k in active_files
             }
             st.rerun()
 
-        # Display thumbnails of all attached photos for the current batch
         if st.session_state.uploaded_images:
-            st.subheader("Attached Plant Photos")
+            st.subheader("Captured Plant Photos")
             img_cols = st.columns(3)
-            for idx, (fname, img_bytes) in enumerate(
+            for idx, (fname, fbytes) in enumerate(
                 st.session_state.uploaded_images.items()
             ):
-                with img_cols[idx % 3]:
-                    st.image(img_bytes, caption=fname, use_container_width=True)
+                img_cols[idx % 3].image(fbytes, caption=fname, use_container_width=True)
 
-        # Display the map section header and plot submitted coordinates
         st.header("Plots of Coordinats")
         try:
             st.map(
@@ -521,22 +547,17 @@ with tab1:
         except st.errors.StreamlitAPIException:
             st.error("Not valeid Coordinats")
 
-        # Display the DataFrame formatted as raw CSV text
         st.code(st.session_state.df.to_csv(index=False), language="csv")
 
-    # Prepare ZIP archive bytes (CSV + images/) if data exists, otherwise pass empty bytes
-    zip_data = (
-        create_submission_zip(
-            st.session_state.df, st.session_state.uploaded_images
-        )
+    zip_bytes = (
+        create_submission_zip(st.session_state.df, st.session_state.uploaded_images)
         if st.session_state.df is not None and not st.session_state.df.empty
         else b""
     )
 
-    # Download button that saves cafe_game_submissions.zip and triggers the star reward callback
     st.download_button(
         label="download zip (csv + photos) and git stars!",
-        data=zip_data,
+        data=zip_bytes,
         file_name="cafe_game_submissions.zip",
         mime="application/zip",
         disabled=st.session_state.UUID == 0,
