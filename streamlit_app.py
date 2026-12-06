@@ -131,11 +131,57 @@ def create_submission_zip(df: pd.DataFrame, images_dict: dict) -> bytes:
     return zip_buffer.getvalue()
 
 def render_gps_autofill_widget():
-    # Uses st.html with unsafe_allow_javascript=True so geolocation runs in the
-    # main app context rather than a nested sandboxed iframe.
     gps_html = """
     <div style="font-family: sans-serif; margin-bottom: 10px;">
-        <button id="get-gps-btn" type="button" style="
+        <button id="get-gps-btn" type="button" onclick="
+            (function() {
+                const status = document.getElementById('gps-status');
+                if (!navigator.geolocation) {
+                    status.style.color = '#d9534f';
+                    status.textContent = 'Geolocation is not supported by your browser.';
+                    return;
+                }
+                status.style.color = '#555';
+                status.textContent = 'Requesting GPS permission...';
+
+                function handleSuccess(pos) {
+                    const lat = pos.coords.latitude.toFixed(6);
+                    const lon = pos.coords.longitude.toFixed(6);
+                    const acc = Math.min(13, Math.max(1, Math.round(pos.coords.accuracy || 5)));
+                    status.style.color = '#2ca02c';
+                    status.textContent = 'Got (' + lat + ', ' + lon + '). Filling inputs...';
+
+                    const url = new URL(window.location.href);
+                    url.searchParams.set('lat', lat);
+                    url.searchParams.set('lon', lon);
+                    url.searchParams.set('acc', acc);
+                    url.searchParams.set('gps_sync', '1');
+                    window.location.assign(url.toString());
+                }
+
+                function tryGps(highAcc) {
+                    navigator.geolocation.getCurrentPosition(
+                        handleSuccess,
+                        function(err) {
+                            if (highAcc) {
+                                status.textContent = 'Retrying with standard location...';
+                                tryGps(false);
+                                return;
+                            }
+                            status.style.color = '#d9534f';
+                            if (err.code === 1) {
+                                status.innerHTML = '<b>Location Blocked:</b> Check Android Settings &rarr; Apps &rarr; Chrome &rarr; Permissions &rarr; Location, or tap the icon left of the URL &rarr; Permissions.';
+                            } else {
+                                status.textContent = 'GPS error (' + err.code + '): ' + err.message;
+                            }
+                        },
+                        { enableHighAccuracy: highAcc, timeout: highAcc ? 8000 : 12000, maximumAge: 60000 }
+                    );
+                }
+
+                tryGps(true);
+            })();
+        " style="
             background-color: #1f77b4;
             color: white;
             border: none;
@@ -148,71 +194,8 @@ def render_gps_autofill_widget():
         ">📍 Auto-Fill GPS, State & County</button>
         <div id="gps-status" style="margin-top: 8px; font-size: 13px; color: #555; line-height: 1.4;"></div>
     </div>
-
-    <script>
-    (function() {
-        const btn = document.getElementById('get-gps-btn');
-        const status = document.getElementById('gps-status');
-        if (!btn) return;
-
-        function applyCoordsAndReload(pos) {
-            const lat = pos.coords.latitude.toFixed(6);
-            const lon = pos.coords.longitude.toFixed(6);
-            const acc = Math.min(13, Math.max(1, Math.round(pos.coords.accuracy || 5)));
-
-            status.style.color = '#2ca02c';
-            status.textContent = `Got (${lat}, ${lon}). Filling inputs...`;
-
-            const url = new URL(window.location.href);
-            url.searchParams.set('lat', lat);
-            url.searchParams.set('lon', lon);
-            url.searchParams.set('acc', acc);
-            url.searchParams.set('gps_sync', '1');
-            window.location.assign(url.toString());
-        }
-
-        function requestLocation(highAccuracy) {
-            navigator.geolocation.getCurrentPosition(
-                applyCoordsAndReload,
-                (err) => {
-                    if (highAccuracy) {
-                        status.style.color = '#555';
-                        status.textContent = 'High-accuracy GPS timed out; trying standard location...';
-                        requestLocation(false);
-                        return;
-                    }
-                    status.style.color = '#d9534f';
-                    if (err.code === 1) {
-                        status.innerHTML = '<b>Location Blocked:</b> On Streamlit Community Cloud, open the direct <b>*.streamlit.app</b> link outside any embedded preview, tap the tune/lock icon in Chrome, set <b>Location</b> to <b>Allow</b>, and reload.';
-                    } else {
-                        status.textContent = `GPS unavailable (${err.message}).`;
-                    }
-                },
-                {
-                    enableHighAccuracy: highAccuracy,
-                    timeout: highAccuracy ? 8000 : 12000,
-                    maximumAge: 60000
-                }
-            );
-        }
-
-        btn.addEventListener('click', () => {
-            if (!navigator.geolocation) {
-                status.style.color = '#d9534f';
-                status.textContent = 'Geolocation is not supported by your browser.';
-                return;
-            }
-            status.style.color = '#555';
-            status.textContent = 'Requesting GPS permission...';
-            requestLocation(true);
-        });
-    })();
-    </script>
     """
-    if hasattr(st, "html"):
-        st.html(gps_html, unsafe_allow_javascript=True)
-    else:
-        components.html(gps_html, height=110)
+    st.html(gps_html, unsafe_allow_javascript=True)
 
 def render_front_rear_camera(facing_mode: str):
     camera_html = f"""
