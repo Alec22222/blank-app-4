@@ -1,3 +1,4 @@
+import base64
 import datetime
 import io
 import json
@@ -7,13 +8,28 @@ import zipfile
 import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
-from streamlit_js_eval import get_geolocation
+from streamlit_js_eval import get_geolocation, streamlit_js_eval
 
 # ==============================================================================
 # 1. APP CONFIGURATION & CONSTANTS
 # ==============================================================================
 
 st.set_page_config(page_title="Cafe Game", page_icon="🕹")
+
+# Hide invisible 0-height component iframes created by streamlit_js_eval
+st.markdown(
+    """
+    <style>
+    iframe[height="0"] {
+        display: none !important;
+        height: 0px !important;
+        width: 0px !important;
+        border: none !important;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
 US_STATES = [
     "Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado",
@@ -29,7 +45,7 @@ US_STATES = [
 ]
 
 # ==============================================================================
-# 2. HELPER FUNCTIONS (REVERSE GEOCODING, ZIP & CUSTOM CAMERA)
+# 2. HELPER FUNCTIONS (REVERSE GEOCODING, ZIP & CAMERA)
 # ==============================================================================
 
 @st.cache_data(show_spinner=False)
@@ -72,25 +88,17 @@ def create_submission_zip(df: pd.DataFrame, images_dict: dict) -> bytes:
     zip_buffer.seek(0)
     return zip_buffer.getvalue()
 
-def render_front_rear_camera(facing_mode: str):
+def render_live_camera_viewfinder(facing_mode: str):
+    """Renders the live viewfinder inside components.html."""
     camera_html = f"""
     <div style="font-family: sans-serif; border: 1px solid #ddd; border-radius: 8px; padding: 10px; background: #fafafa;">
-        <video id="cam-video" autoplay playsinline style="width: 100%; max-height: 300px; border-radius: 6px; background: #000; display: block;"></video>
-        <canvas id="cam-canvas" style="display: none;"></canvas>
-        <div style="display: flex; gap: 8px; margin-top: 8px;">
-            <button id="start-btn" type="button" style="flex:1; padding: 8px; border-radius: 5px; border: 1px solid #ccc; cursor: pointer;">Start Camera</button>
-            <button id="snap-btn" type="button" style="flex:1; padding: 8px; border-radius: 5px; border: none; background: #ff4b4b; color: white; font-weight: 600; cursor: pointer;">Capture Photo</button>
-            <button id="stop-btn" type="button" style="flex:1; padding: 8px; border-radius: 5px; border: 1px solid #ccc; cursor: pointer;">Stop</button>
-        </div>
-        <div id="cam-msg" style="font-size: 12px; color: #555; margin-top: 6px;">Camera ready ({facing_mode}). Click Start Camera if preview is blank.</div>
-        <img id="snap-preview" style="display:none; width: 100%; max-height: 220px; object-fit: contain; margin-top: 8px; border-radius: 6px; border: 2px solid #2ca02c;" />
+        <video id="cam-video" autoplay playsinline muted style="width: 100%; max-height: 300px; border-radius: 6px; background: #000; display: block;"></video>
+        <div id="cam-msg" style="font-size: 12px; color: #555; margin-top: 6px;">Starting camera ({facing_mode})...</div>
     </div>
 
     <script>
     const video = document.getElementById('cam-video');
-    const canvas = document.getElementById('cam-canvas');
     const msg = document.getElementById('cam-msg');
-    const preview = document.getElementById('snap-preview');
     let stream = null;
 
     async function startCam() {{
@@ -103,43 +111,80 @@ def render_front_rear_camera(facing_mode: str):
                 audio: false
             }});
             video.srcObject = stream;
-            msg.textContent = "Live preview active (" + "{facing_mode}" + ").";
+            await video.play();
+            msg.style.color = "#2ca02c";
+            msg.textContent = "Live viewfinder active (" + "{facing_mode}" + "). Click 'Capture Photo Now' below to snap.";
         }} catch (e) {{
             msg.style.color = "#d9534f";
-            msg.textContent = "Camera error: " + e.message;
+            msg.textContent = "Camera preview error: " + e.message;
         }}
     }}
 
-    document.getElementById('start-btn').addEventListener('click', startCam);
-
-    document.getElementById('stop-btn').addEventListener('click', () => {{
+    window.addEventListener('beforeunload', () => {{
         if (stream) {{
             stream.getTracks().forEach(t => t.stop());
-            video.srcObject = null;
-            msg.textContent = "Camera stopped.";
         }}
-    }});
-
-    document.getElementById('snap-btn').addEventListener('click', () => {{
-        if (!video.videoWidth) {{
-            msg.style.color = "#d9534f";
-            msg.textContent = "Start the camera first before capturing.";
-            return;
-        }}
-        canvas.width = video.videoWidth;
-        canvas.height = video.videoHeight;
-        canvas.getContext('2d').drawImage(video, 0, 0);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-        preview.src = dataUrl;
-        preview.style.display = 'block';
-        msg.style.color = "#2ca02c";
-        msg.textContent = "Photo captured! Save image or use Standard Camera for automatic attachment.";
     }});
 
     startCam();
     </script>
     """
-    components.html(camera_html, height=440)
+    components.html(camera_html, height=350)
+
+def capture_frame_from_camera(facing_mode: str, req_id: int):
+    """
+    Uses streamlit_js_eval to open a self-contained getUserMedia stream with the
+    requested facingMode, wait for video metadata + playback, draw a single
+    frame to an off-screen canvas, stop all tracks immediately, and return a
+    base64 JPEG data URL directly back to Python.
+    """
+    js_capture = f"""
+    (async () => {{
+        let stream = null;
+        try {{
+            stream = await navigator.mediaDevices.getUserMedia({{
+                video: {{ facingMode: "{facing_mode}" }},
+                audio: false
+            }});
+            const video = document.createElement('video');
+            video.setAttribute('playsinline', '');
+            video.muted = true;
+            video.srcObject = stream;
+
+            await new Promise((resolve, reject) => {{
+                const timer = setTimeout(() => reject(new Error('Camera metadata timeout')), 8000);
+                video.onloadedmetadata = () => {{
+                    clearTimeout(timer);
+                    resolve();
+                }};
+            }});
+
+            await video.play();
+
+            // Wait one animation frame to ensure the sensor has painted a valid frame
+            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+            const canvas = document.createElement('canvas');
+            canvas.width = video.videoWidth || 640;
+            canvas.height = video.videoHeight || 480;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+            stream.getTracks().forEach(t => t.stop());
+            return dataUrl;
+        }} catch (err) {{
+            if (stream) {{
+                stream.getTracks().forEach(t => t.stop());
+            }}
+            return "ERROR:" + (err && err.message ? err.message : String(err));
+        }}
+    }})()
+    """
+    return streamlit_js_eval(
+        js_expressions=js_capture,
+        key=f"cam_snap_eval_{req_id}",
+    )
 
 # ==============================================================================
 # 3. SESSION STATE INITIALIZATION
@@ -163,12 +208,24 @@ if "gps_banner" not in st.session_state:
     st.session_state.gps_banner = ""
 if "gps_error" not in st.session_state:
     st.session_state.gps_error = ""
+
+# GPS request state
 if "fetch_gps" not in st.session_state:
     st.session_state.fetch_gps = False
 if "gps_req_count" not in st.session_state:
     st.session_state.gps_req_count = 0
 
-# Widget-bound session state keys
+# Custom camera capture state
+if "capture_cam_active" not in st.session_state:
+    st.session_state.capture_cam_active = False
+if "cam_snap_count" not in st.session_state:
+    st.session_state.cam_snap_count = 0
+if "custom_cam_bytes" not in st.session_state:
+    st.session_state.custom_cam_bytes = None
+if "cam_capture_error" not in st.session_state:
+    st.session_state.cam_capture_error = ""
+
+# Widget-bound form keys
 if "state_input" not in st.session_state:
     st.session_state.state_input = "Alabama"
 if "county_input" not in st.session_state:
@@ -187,6 +244,7 @@ def claim_stars_and_reset():
     st.session_state.pandas_data = []
     st.session_state.Data_for_map = []
     st.session_state.uploaded_images = {}
+    st.session_state.custom_cam_bytes = None
     st.session_state.df = None
     st.session_state.UUID = 0
 
@@ -228,7 +286,7 @@ with tab1:
         st.image("images/cafe_best.jpg")
 
     # ==========================================================================
-    # 5. ADD NEW SUBMISSION (NATIVE GPS BUTTON, CAMERA & FORM)
+    # 5. ADD NEW SUBMISSION (GPS, CAMERA & FORM)
     # ==========================================================================
 
     st.header("add a Submission for ⭐️100")
@@ -238,20 +296,21 @@ with tab1:
     if st.session_state.gps_error:
         st.error(st.session_state.gps_error)
 
-    if st.button("📍 Auto-Fill GPS, State & County", type="primary", use_container_width=True):
+    if st.button("📍 Auto-Fill GPS, State & County", use_container_width=True):
+        st.session_state.gps_req_count += 1
         st.session_state.fetch_gps = True
         st.session_state.gps_error = ""
-        st.session_state.gps_req_count += 1
 
     if st.session_state.fetch_gps:
-        st.info("Requesting device GPS location... Please tap 'Allow' if your browser prompts you.")
-        loc = get_geolocation(component_key=f"get_geo_{st.session_state.gps_req_count}")
-
-        if isinstance(loc, dict):
-            if "coords" in loc:
+        with st.spinner("Requesting GPS location from your device..."):
+            loc = get_geolocation(
+                component_key=f"gps_eval_{st.session_state.gps_req_count}"
+            )
+        if loc is not None:
+            if isinstance(loc, dict) and "coords" in loc:
                 parsed_lat = round(float(loc["coords"]["latitude"]), 6)
                 parsed_lon = round(float(loc["coords"]["longitude"]), 6)
-                raw_acc = loc["coords"].get("accuracy", 5)
+                raw_acc = loc["coords"].get("accuracy") or 5
                 parsed_acc = min(13, max(1, round(float(raw_acc))))
 
                 detected_state, detected_county = lookup_state_and_county(
@@ -273,16 +332,17 @@ with tab1:
                     f"Accuracy: ~{parsed_acc}m"
                     + (f" | Location: {loc_label}" if loc_label else "")
                 )
-                st.session_state.fetch_gps = False
-                st.rerun()
-            elif "error" in loc:
-                err_info = loc.get("error", {})
-                err_msg = err_info.get("message", "Permission denied or unavailable") if isinstance(err_info, dict) else str(err_info)
-                st.session_state.gps_error = (
-                    f"GPS unavailable: {err_msg}. Check your browser's Location permissions for this site."
+            else:
+                err_msg = (
+                    loc.get("error", {}).get("message", "Permission denied or unavailable")
+                    if isinstance(loc, dict)
+                    else str(loc)
                 )
-                st.session_state.fetch_gps = False
-                st.rerun()
+                st.session_state.gps_error = (
+                    f"GPS unavailable: {err_msg}. Make sure Location permission is allowed in your browser."
+                )
+            st.session_state.fetch_gps = False
+            st.rerun()
 
     c1, c2, c3 = st.columns(3)
     c1.metric("Detected Latitude", f"{st.session_state.lat_input:.6f}")
@@ -299,9 +359,15 @@ with tab1:
         horizontal=True,
     )
 
-    captured_photo = None
+    captured_photo_bytes = None
+    captured_photo_name = "camera_capture.jpg"
+
     if photo_mode == "Standard Streamlit Camera":
-        captured_photo = st.camera_input("Take a picture of the plant")
+        cam_file = st.camera_input("Take a picture of the plant")
+        if cam_file is not None:
+            captured_photo_bytes = cam_file.getvalue()
+            captured_photo_name = cam_file.name
+
     elif photo_mode == "Front / Rear Camera Toggle":
         lens_choice = st.radio(
             "Select Camera Lens",
@@ -309,16 +375,63 @@ with tab1:
             horizontal=True,
         )
         facing = "environment" if "Rear" in lens_choice else "user"
-        render_front_rear_camera(facing)
-        captured_photo = st.file_uploader(
-            "Attach captured photo (or select from gallery)",
-            type=["jpg", "jpeg", "png"],
-        )
+
+        # Show live viewfinder while waiting to snap (hidden during capture to avoid hardware lock on Android)
+        if not st.session_state.capture_cam_active:
+            render_live_camera_viewfinder(facing)
+
+        col_snap, col_clear = st.columns([3, 1])
+        with col_snap:
+            if st.button("📸 Capture Photo Now", use_container_width=True):
+                st.session_state.cam_snap_count += 1
+                st.session_state.capture_cam_active = True
+                st.session_state.cam_capture_error = ""
+                st.rerun()
+        with col_clear:
+            if st.session_state.custom_cam_bytes is not None:
+                if st.button("🗑️ Retake", use_container_width=True):
+                    st.session_state.custom_cam_bytes = None
+                    st.session_state.cam_capture_error = ""
+                    st.rerun()
+
+        if st.session_state.capture_cam_active:
+            with st.spinner("Snapping photo from camera..."):
+                snap_result = capture_frame_from_camera(
+                    facing, st.session_state.cam_snap_count
+                )
+            if snap_result is not None:
+                if isinstance(snap_result, str) and snap_result.startswith("data:image"):
+                    _, b64_data = snap_result.split(",", 1)
+                    st.session_state.custom_cam_bytes = base64.b64decode(b64_data)
+                    st.session_state.cam_capture_error = ""
+                else:
+                    st.session_state.cam_capture_error = (
+                        f"Could not capture photo ({snap_result}). Allow camera access and try again."
+                    )
+                st.session_state.capture_cam_active = False
+                st.rerun()
+
+        if st.session_state.cam_capture_error:
+            st.warning(st.session_state.cam_capture_error)
+
+        if st.session_state.custom_cam_bytes is not None:
+            st.success("Photo captured and ready to attach to your submission!")
+            st.image(
+                st.session_state.custom_cam_bytes,
+                caption="Captured Preview (will be saved on Submit)",
+                width=280,
+            )
+            captured_photo_bytes = st.session_state.custom_cam_bytes
+            captured_photo_name = f"{facing}_capture.jpg"
+
     else:
-        captured_photo = st.file_uploader(
+        up_file = st.file_uploader(
             "Upload a plant photo",
             type=["jpg", "jpeg", "png"],
         )
+        if up_file is not None:
+            captured_photo_bytes = up_file.getvalue()
+            captured_photo_name = up_file.name
 
     with st.form("git_plant_info_form"):
         Reporter = st.text_input("enter yore name")
@@ -419,11 +532,11 @@ with tab1:
         st.session_state.UUID += 1
         img_filename = ""
 
-        if captured_photo is not None:
-            raw_name = getattr(captured_photo, "name", "camera_capture.jpg")
-            ext = raw_name.split(".")[-1] if "." in raw_name else "jpg"
+        if captured_photo_bytes is not None:
+            ext = captured_photo_name.split(".")[-1] if "." in captured_photo_name else "jpg"
             img_filename = f"UUID_{st.session_state.UUID}_{CommonName.replace(' ', '_')}.{ext}"
-            st.session_state.uploaded_images[img_filename] = captured_photo.getvalue()
+            st.session_state.uploaded_images[img_filename] = captured_photo_bytes
+            st.session_state.custom_cam_bytes = None
 
         new = {
             "UUID": st.session_state.UUID,
