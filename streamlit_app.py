@@ -10,13 +10,15 @@ import streamlit as st
 import streamlit.components.v1 as components
 from streamlit_js_eval import get_geolocation, streamlit_js_eval
 
+from us_counties import US_COUNTIES
+
 # ==============================================================================
 # 1. APP CONFIGURATION & CONSTANTS
 # ==============================================================================
 
 st.set_page_config(page_title="Cafe Game", page_icon="🕹")
 
-# Hide invisible 0-height component iframes created by streamlit_js_eval
+# Hide zero-height background iframes created by streamlit_js_eval
 st.markdown(
     """
     <style>
@@ -31,22 +33,12 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-US_STATES = [
-    "Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado",
-    "Connecticut", "Delaware", "Florida", "Georgia", "Hawaii", "Idaho",
-    "Illinois", "Indiana", "Iowa", "Kansas", "Kentucky", "Louisiana",
-    "Maine", "Maryland", "Massachusetts", "Michigan", "Minnesota",
-    "Mississippi", "Missouri", "Montana", "Nebraska", "Nevada",
-    "New Hampshire", "New Jersey", "New Mexico", "New York",
-    "North Carolina", "North Dakota", "Ohio", "Oklahoma", "Oregon",
-    "Pennsylvania", "Rhode Island", "South Carolina", "South Dakota",
-    "Tennessee", "Texas", "Utah", "Vermont", "Virginia", "Washington",
-    "West Virginia", "Wisconsin", "Wyoming",
-]
+US_STATES = sorted(list(US_COUNTIES.keys()))
 
 # ==============================================================================
-# 2. HELPER FUNCTIONS (REVERSE GEOCODING, ZIP & CAMERA)
+# 2. HELPER FUNCTIONS (GEOCODING, COUNTY MATCHING, ZIP & CAMERA)
 # ==============================================================================
+
 
 @st.cache_data(show_spinner=False)
 def lookup_state_and_county(lat: float, lon: float):
@@ -70,13 +62,36 @@ def lookup_state_and_county(lat: float, lon: float):
                 or address.get("city")
                 or ""
             )
-            for suffix in [" County", " Parish", " Borough", " Census Area", " Municipality"]:
+            for suffix in [
+                " County",
+                " Parish",
+                " Borough",
+                " Census Area",
+                " Municipality",
+            ]:
                 if raw_county.endswith(suffix):
                     raw_county = raw_county[: -len(suffix)]
                     break
             return state, raw_county.strip()
     except Exception:
         return "", ""
+
+
+def match_county_in_state(state: str, detected_county: str) -> str:
+    counties = US_COUNTIES.get(state, [])
+    if not counties:
+        return ""
+    if not detected_county:
+        return counties[0]
+    target = detected_county.strip().lower()
+    for c in counties:
+        if c.lower() == target:
+            return c
+    for c in counties:
+        if target in c.lower() or c.lower() in target:
+            return c
+    return counties[0]
+
 
 def create_submission_zip(df: pd.DataFrame, images_dict: dict) -> bytes:
     zip_buffer = io.BytesIO()
@@ -88,61 +103,40 @@ def create_submission_zip(df: pd.DataFrame, images_dict: dict) -> bytes:
     zip_buffer.seek(0)
     return zip_buffer.getvalue()
 
+
 def render_live_camera_viewfinder(facing_mode: str):
-    """Renders the live viewfinder inside components.html."""
     camera_html = f"""
     <div style="font-family: sans-serif; border: 1px solid #ddd; border-radius: 8px; padding: 10px; background: #fafafa;">
-        <video id="cam-video" autoplay playsinline muted style="width: 100%; max-height: 300px; border-radius: 6px; background: #000; display: block;"></video>
-        <div id="cam-msg" style="font-size: 12px; color: #555; margin-top: 6px;">Starting camera ({facing_mode})...</div>
+        <video id="cam-video" autoplay playsinline muted style="width: 100%; max-height: 280px; border-radius: 6px; background: #000; display: block;"></video>
+        <div id="cam-msg" style="font-size: 12px; color: #555; margin-top: 6px;">Starting {facing_mode} camera preview...</div>
     </div>
-
     <script>
-    const video = document.getElementById('cam-video');
-    const msg = document.getElementById('cam-msg');
-    let stream = null;
-
-    async function startCam() {{
-        if (stream) {{
-            stream.getTracks().forEach(t => t.stop());
-        }}
+    (async function() {{
+        const video = document.getElementById('cam-video');
+        const msg = document.getElementById('cam-msg');
         try {{
-            stream = await navigator.mediaDevices.getUserMedia({{
+            const stream = await navigator.mediaDevices.getUserMedia({{
                 video: {{ facingMode: "{facing_mode}" }},
                 audio: false
             }});
             video.srcObject = stream;
-            await video.play();
             msg.style.color = "#2ca02c";
-            msg.textContent = "Live viewfinder active (" + "{facing_mode}" + "). Click 'Capture Photo Now' below to snap.";
+            msg.textContent = "Live preview active (" + "{facing_mode}" + "). Click 'Capture Photo Now' below when ready.";
         }} catch (e) {{
             msg.style.color = "#d9534f";
-            msg.textContent = "Camera preview error: " + e.message;
+            msg.textContent = "Preview unavailable: " + e.message;
         }}
-    }}
-
-    window.addEventListener('beforeunload', () => {{
-        if (stream) {{
-            stream.getTracks().forEach(t => t.stop());
-        }}
-    }});
-
-    startCam();
+    }})();
     </script>
     """
-    components.html(camera_html, height=350)
+    components.html(camera_html, height=330)
 
-def capture_frame_from_camera(facing_mode: str, req_id: int):
-    """
-    Uses streamlit_js_eval to open a self-contained getUserMedia stream with the
-    requested facingMode, wait for video metadata + playback, draw a single
-    frame to an off-screen canvas, stop all tracks immediately, and return a
-    base64 JPEG data URL directly back to Python.
-    """
-    js_capture = f"""
+
+def capture_frame_from_camera(facing_mode: str, key: str):
+    js_code = f"""
     (async () => {{
-        let stream = null;
         try {{
-            stream = await navigator.mediaDevices.getUserMedia({{
+            const stream = await navigator.mediaDevices.getUserMedia({{
                 video: {{ facingMode: "{facing_mode}" }},
                 audio: false
             }});
@@ -151,43 +145,33 @@ def capture_frame_from_camera(facing_mode: str, req_id: int):
             video.muted = true;
             video.srcObject = stream;
 
-            await new Promise((resolve, reject) => {{
-                const timer = setTimeout(() => reject(new Error('Camera metadata timeout')), 8000);
-                video.onloadedmetadata = () => {{
-                    clearTimeout(timer);
-                    resolve();
-                }};
+            await new Promise((resolve) => {{
+                video.onloadedmetadata = () => resolve();
+                setTimeout(resolve, 2500);
             }});
-
             await video.play();
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
-            // Wait one animation frame to ensure the sensor has painted a valid frame
-            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-
+            const w = video.videoWidth || 640;
+            const h = video.videoHeight || 480;
             const canvas = document.createElement('canvas');
-            canvas.width = video.videoWidth || 640;
-            canvas.height = video.videoHeight || 480;
-            const ctx = canvas.getContext('2d');
-            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            canvas.width = w;
+            canvas.height = h;
+            canvas.getContext('2d').drawImage(video, 0, 0, w, h);
 
-            const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
-            stream.getTracks().forEach(t => t.stop());
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+            stream.getTracks().forEach((t) => t.stop());
             return dataUrl;
         }} catch (err) {{
-            if (stream) {{
-                stream.getTracks().forEach(t => t.stop());
-            }}
             return "ERROR:" + (err && err.message ? err.message : String(err));
         }}
     }})()
     """
-    return streamlit_js_eval(
-        js_expressions=js_capture,
-        key=f"cam_snap_eval_{req_id}",
-    )
+    return streamlit_js_eval(js_expressions=js_code, key=key)
+
 
 # ==============================================================================
-# 3. SESSION STATE INITIALIZATION
+# 3. SESSION STATE INITIALIZATION & CALLBACKS
 # ==============================================================================
 
 if "do_not_do" not in st.session_state:
@@ -206,36 +190,36 @@ if "uploaded_images" not in st.session_state:
     st.session_state.uploaded_images = {}
 if "gps_banner" not in st.session_state:
     st.session_state.gps_banner = ""
-if "gps_error" not in st.session_state:
-    st.session_state.gps_error = ""
-
-# GPS request state
 if "fetch_gps" not in st.session_state:
     st.session_state.fetch_gps = False
 if "gps_req_count" not in st.session_state:
     st.session_state.gps_req_count = 0
-
-# Custom camera capture state
 if "capture_cam_active" not in st.session_state:
     st.session_state.capture_cam_active = False
-if "cam_snap_count" not in st.session_state:
-    st.session_state.cam_snap_count = 0
+if "capture_cam_count" not in st.session_state:
+    st.session_state.capture_cam_count = 0
 if "custom_cam_bytes" not in st.session_state:
     st.session_state.custom_cam_bytes = None
-if "cam_capture_error" not in st.session_state:
-    st.session_state.cam_capture_error = ""
 
-# Widget-bound form keys
+# Widget-bound session state keys
 if "state_input" not in st.session_state:
     st.session_state.state_input = "Alabama"
 if "county_input" not in st.session_state:
-    st.session_state.county_input = ""
+    st.session_state.county_input = US_COUNTIES["Alabama"][0]
 if "lat_input" not in st.session_state:
     st.session_state.lat_input = 0.0
 if "lon_input" not in st.session_state:
     st.session_state.lon_input = 0.0
 if "acc_input" not in st.session_state:
     st.session_state.acc_input = 5
+
+
+def on_state_change():
+    selected_state = st.session_state.state_input
+    counties = US_COUNTIES.get(selected_state, [])
+    if counties and st.session_state.county_input not in counties:
+        st.session_state.county_input = counties[0]
+
 
 def claim_stars_and_reset():
     earned = st.session_state.UUID * 100
@@ -244,9 +228,10 @@ def claim_stars_and_reset():
     st.session_state.pandas_data = []
     st.session_state.Data_for_map = []
     st.session_state.uploaded_images = {}
-    st.session_state.custom_cam_bytes = None
     st.session_state.df = None
     st.session_state.UUID = 0
+    st.session_state.custom_cam_bytes = None
+
 
 # ==============================================================================
 # 4. TABS LAYOUT
@@ -293,25 +278,23 @@ with tab1:
 
     if st.session_state.gps_banner:
         st.success(st.session_state.gps_banner)
-    if st.session_state.gps_error:
-        st.error(st.session_state.gps_error)
 
     if st.button("📍 Auto-Fill GPS, State & County", use_container_width=True):
-        st.session_state.gps_req_count += 1
         st.session_state.fetch_gps = True
-        st.session_state.gps_error = ""
+        st.session_state.gps_req_count += 1
 
     if st.session_state.fetch_gps:
-        with st.spinner("Requesting GPS location from your device..."):
+        with st.spinner("Requesting GPS coordinates from your device..."):
             loc = get_geolocation(
-                component_key=f"gps_eval_{st.session_state.gps_req_count}"
+                component_key=f"geo_req_{st.session_state.gps_req_count}"
             )
         if loc is not None:
             if isinstance(loc, dict) and "coords" in loc:
                 parsed_lat = round(float(loc["coords"]["latitude"]), 6)
                 parsed_lon = round(float(loc["coords"]["longitude"]), 6)
-                raw_acc = loc["coords"].get("accuracy") or 5
-                parsed_acc = min(13, max(1, round(float(raw_acc))))
+                parsed_acc = min(
+                    13, max(1, round(float(loc["coords"].get("accuracy", 5))))
+                )
 
                 detected_state, detected_county = lookup_state_and_county(
                     parsed_lat, parsed_lon
@@ -321,28 +304,27 @@ with tab1:
                 st.session_state.lon_input = parsed_lon
                 st.session_state.acc_input = parsed_acc
 
-                if detected_state in US_STATES:
+                matched_county = ""
+                if detected_state in US_COUNTIES:
                     st.session_state.state_input = detected_state
-                if detected_county:
-                    st.session_state.county_input = detected_county
+                    matched_county = match_county_in_state(
+                        detected_state, detected_county
+                    )
+                    st.session_state.county_input = matched_county
 
-                loc_label = f"{detected_county}, {detected_state}".strip(", ")
+                loc_label = f"{matched_county}, {detected_state}".strip(", ")
                 st.session_state.gps_banner = (
                     f"GPS locked: ({parsed_lat:.6f}, {parsed_lon:.6f}) | "
                     f"Accuracy: ~{parsed_acc}m"
                     + (f" | Location: {loc_label}" if loc_label else "")
                 )
-            else:
-                err_msg = (
-                    loc.get("error", {}).get("message", "Permission denied or unavailable")
-                    if isinstance(loc, dict)
-                    else str(loc)
+                st.session_state.fetch_gps = False
+                st.rerun()
+            elif isinstance(loc, dict) and "error" in loc:
+                st.error(
+                    f"GPS error: {loc['error'].get('message', 'Permission denied or unavailable')}."
                 )
-                st.session_state.gps_error = (
-                    f"GPS unavailable: {err_msg}. Make sure Location permission is allowed in your browser."
-                )
-            st.session_state.fetch_gps = False
-            st.rerun()
+                st.session_state.fetch_gps = False
 
     c1, c2, c3 = st.columns(3)
     c1.metric("Detected Latitude", f"{st.session_state.lat_input:.6f}")
@@ -359,14 +341,10 @@ with tab1:
         horizontal=True,
     )
 
-    captured_photo_bytes = None
-    captured_photo_name = "camera_capture.jpg"
-
+    captured_photo = None
     if photo_mode == "Standard Streamlit Camera":
-        cam_file = st.camera_input("Take a picture of the plant")
-        if cam_file is not None:
-            captured_photo_bytes = cam_file.getvalue()
-            captured_photo_name = cam_file.name
+        st.session_state.custom_cam_bytes = None
+        captured_photo = st.camera_input("Take a picture of the plant")
 
     elif photo_mode == "Front / Rear Camera Toggle":
         lens_choice = st.radio(
@@ -376,62 +354,60 @@ with tab1:
         )
         facing = "environment" if "Rear" in lens_choice else "user"
 
-        # Show live viewfinder while waiting to snap (hidden during capture to avoid hardware lock on Android)
         if not st.session_state.capture_cam_active:
             render_live_camera_viewfinder(facing)
 
-        col_snap, col_clear = st.columns([3, 1])
-        with col_snap:
-            if st.button("📸 Capture Photo Now", use_container_width=True):
-                st.session_state.cam_snap_count += 1
-                st.session_state.capture_cam_active = True
-                st.session_state.cam_capture_error = ""
-                st.rerun()
-        with col_clear:
-            if st.session_state.custom_cam_bytes is not None:
-                if st.button("🗑️ Retake", use_container_width=True):
-                    st.session_state.custom_cam_bytes = None
-                    st.session_state.cam_capture_error = ""
-                    st.rerun()
+        if st.button("📸 Capture Photo Now", use_container_width=True):
+            st.session_state.capture_cam_active = True
+            st.session_state.capture_cam_count += 1
+            st.rerun()
 
         if st.session_state.capture_cam_active:
-            with st.spinner("Snapping photo from camera..."):
-                snap_result = capture_frame_from_camera(
-                    facing, st.session_state.cam_snap_count
+            with st.spinner("Capturing photo from camera..."):
+                raw_result = capture_frame_from_camera(
+                    facing, key=f"cam_snap_{st.session_state.capture_cam_count}"
                 )
-            if snap_result is not None:
-                if isinstance(snap_result, str) and snap_result.startswith("data:image"):
-                    _, b64_data = snap_result.split(",", 1)
+            if raw_result is not None:
+                if isinstance(raw_result, str) and raw_result.startswith(
+                    "data:image/"
+                ):
+                    _, b64_data = raw_result.split(",", 1)
                     st.session_state.custom_cam_bytes = base64.b64decode(b64_data)
-                    st.session_state.cam_capture_error = ""
-                else:
-                    st.session_state.cam_capture_error = (
-                        f"Could not capture photo ({snap_result}). Allow camera access and try again."
-                    )
-                st.session_state.capture_cam_active = False
-                st.rerun()
-
-        if st.session_state.cam_capture_error:
-            st.warning(st.session_state.cam_capture_error)
+                    st.session_state.capture_cam_active = False
+                    st.rerun()
+                elif isinstance(raw_result, str) and raw_result.startswith("ERROR:"):
+                    st.error(f"Camera capture failed: {raw_result[6:]}")
+                    st.session_state.capture_cam_active = False
 
         if st.session_state.custom_cam_bytes is not None:
             st.success("Photo captured and ready to attach to your submission!")
             st.image(
                 st.session_state.custom_cam_bytes,
-                caption="Captured Preview (will be saved on Submit)",
-                width=280,
+                caption="Captured Preview",
+                use_container_width=True,
             )
-            captured_photo_bytes = st.session_state.custom_cam_bytes
-            captured_photo_name = f"{facing}_capture.jpg"
+            if st.button("Retake Photo"):
+                st.session_state.custom_cam_bytes = None
+                st.rerun()
 
     else:
-        up_file = st.file_uploader(
+        st.session_state.custom_cam_bytes = None
+        captured_photo = st.file_uploader(
             "Upload a plant photo",
             type=["jpg", "jpeg", "png"],
         )
-        if up_file is not None:
-            captured_photo_bytes = up_file.getvalue()
-            captured_photo_name = up_file.name
+
+    # State selector outside st.form so changing State immediately refreshes County list
+    State = st.selectbox(
+        "slect the state you are in",
+        US_STATES,
+        key="state_input",
+        on_change=on_state_change,
+    )
+
+    available_counties = US_COUNTIES.get(State, [])
+    if available_counties and st.session_state.county_input not in available_counties:
+        st.session_state.county_input = available_counties[0]
 
     with st.form("git_plant_info_form"):
         Reporter = st.text_input("enter yore name")
@@ -492,14 +468,9 @@ with tab1:
             "slect Occurrence Status", ["Detected", "Undetected"]
         )
 
-        State = st.selectbox(
-            "slect the state you are in",
-            US_STATES,
-            key="state_input",
-        )
-
-        County = st.text_input(
-            "enter the name of the conty that you are in",
+        County = st.selectbox(
+            f"slect the county in {State}",
+            available_counties,
             key="county_input",
         )
 
@@ -532,11 +503,24 @@ with tab1:
         st.session_state.UUID += 1
         img_filename = ""
 
-        if captured_photo_bytes is not None:
-            ext = captured_photo_name.split(".")[-1] if "." in captured_photo_name else "jpg"
-            img_filename = f"UUID_{st.session_state.UUID}_{CommonName.replace(' ', '_')}.{ext}"
-            st.session_state.uploaded_images[img_filename] = captured_photo_bytes
+        if (
+            photo_mode == "Front / Rear Camera Toggle"
+            and st.session_state.custom_cam_bytes is not None
+        ):
+            img_filename = (
+                f"UUID_{st.session_state.UUID}_{CommonName.replace(' ', '_')}.jpg"
+            )
+            st.session_state.uploaded_images[
+                img_filename
+            ] = st.session_state.custom_cam_bytes
             st.session_state.custom_cam_bytes = None
+        elif captured_photo is not None:
+            raw_name = getattr(captured_photo, "name", "camera_capture.jpg")
+            ext = raw_name.split(".")[-1] if "." in raw_name else "jpg"
+            img_filename = (
+                f"UUID_{st.session_state.UUID}_{CommonName.replace(' ', '_')}.{ext}"
+            )
+            st.session_state.uploaded_images[img_filename] = captured_photo.getvalue()
 
         new = {
             "UUID": st.session_state.UUID,
