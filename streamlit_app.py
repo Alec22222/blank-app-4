@@ -1,17 +1,46 @@
 import streamlit as st
 import pandas as pd
 import random
+import io
+import zipfile
 from datetime import datetime
 
 try:
-    from streamlit_js_eval import get_geolocation
+    from streamlit_js_eval import get_geolocation, streamlit_js_eval
     HAS_JS_EVAL = True
 except ImportError:
     HAS_JS_EVAL = False
 
+try:
+    from us_counties import US_COUNTIES
+except ImportError:
+    US_COUNTIES = {
+        "Alabama": ["Madison", "Limestone", "Morgan", "Jefferson", "Mobile", "Baldwin"],
+        "Georgia": ["Fulton", "DeKalb", "Cobb", "Gwinnett", "Chatham"],
+        "Tennessee": ["Davidson", "Shelby", "Knox", "Hamilton", "Rutherford"],
+        "California": ["Los Angeles", "San Diego", "Orange", "Santa Clara", "Alameda"],
+        "Texas": ["Harris", "Dallas", "Tarrant", "Bexar", "Travis"],
+        "Florida": ["Miami-Dade", "Broward", "Palm Beach", "Hillsborough", "Orange"],
+    }
+
 st.set_page_config(page_title="Botanical Cafe Empire", page_icon="🌿", layout="wide")
 
-# --- DEFAULT DATA ---
+# --- PLANT DATABASE FOR TAB 1 ---
+PLANT_SPECIES = {
+    "Chinese Privet": "Ligustrum sinense",
+    "Kudzu": "Pueraria montana",
+    "Japanese Honeysuckle": "Lonicera japonica",
+    "English Ivy": "Hedera helix",
+    "Bradford Pear": "Pyrus calleryana",
+    "Multiflora Rose": "Rosa multiflora",
+    "Autumn Olive": "Elaeagnus umbellata",
+    "Tree of Heaven": "Ailanthus altissima",
+    "Wild Bergamot": "Monarda fistulosa",
+    "Purple Coneflower": "Echinacea purpurea",
+    "Other / Custom": "Species undetermined",
+}
+
+# --- CAFE DEFAULT DATA FOR TAB 2 ---
 DEFAULT_INGREDIENTS = {
     "Coffee Beans": {"cost": 3, "stock": 12, "emoji": "🫘"},
     "Matcha Powder": {"cost": 5, "stock": 8, "emoji": "🍵"},
@@ -92,15 +121,39 @@ def init_state():
         ]
     if "cpus" not in st.session_state:
         st.session_state.cpus = [dict(c) for c in DEFAULT_CPUS]
-    if "plant_df" not in st.session_state:
-        st.session_state.plant_df = pd.DataFrame(
-            columns=["Timestamp", "Species", "Notes", "Latitude", "Longitude", "Stars Earned"]
+    # Tab 1 Botanical / EDDMapS Submission Data & Photos
+    if "df" not in st.session_state:
+        st.session_state.df = pd.DataFrame(
+            columns=[
+                "UUID",
+                "Common Name",
+                "Scientific Name",
+                "Status",
+                "Date",
+                "State",
+                "County",
+                "Latitude",
+                "Longitude",
+                "Accuracy (m)",
+                "Photo File",
+                "Stars Earned",
+            ]
         )
+    if "saved_photos" not in st.session_state:
+        st.session_state.saved_photos = {}
+    if "cam_counter" not in st.session_state:
+        st.session_state.cam_counter = 0
+    if "gps_lat" not in st.session_state:
+        st.session_state.gps_lat = 34.6993
+    if "gps_lon" not in st.session_state:
+        st.session_state.gps_lon = -86.7483
+    if "gps_acc" not in st.session_state:
+        st.session_state.gps_acc = 10.0
     if "last_order_feedback" not in st.session_state:
         st.session_state.last_order_feedback = ""
     if "difficulty" not in st.session_state:
         st.session_state.difficulty = "Normal"
-    # Interactive Cooking Mini-Game States
+    # Interactive Cooking Mini-Game States (Tab 2)
     if "current_customer" not in st.session_state:
         st.session_state.current_customer = None
     if "mixing_bowl" not in st.session_state:
@@ -112,7 +165,6 @@ def init_state():
 
 
 def spawn_customer():
-    """Generates a new customer ticket with a target temperature and craving."""
     if not st.session_state.menu:
         return None
     cust_name, cust_bio = random.choice(CUSTOMER_NAMES)
@@ -132,7 +184,6 @@ def spawn_customer():
 
 
 def compute_hidden_sweet_spot(ingredients_dict):
-    """Calculates the hidden ideal price based on ingredient costs (never shown to player)."""
     base_value = 15
     total_ing_cost = sum(
         st.session_state.pantry.get(ing, {"cost": 3})["cost"] * qty
@@ -142,7 +193,6 @@ def compute_hidden_sweet_spot(ingredients_dict):
 
 
 def get_reaction_message(price, sweet_spot, cook_quality):
-    """Purely qualitative feedback on both cooking quality and price (never shows sweet spot or counts)."""
     diff = price - sweet_spot
     if cook_quality == "Disaster":
         return "💥 Oops! Wrong ingredients or burnt brew—the customer couldn't drink it!"
@@ -176,7 +226,6 @@ def calculate_order_probability(price, sweet_spot, cook_bonus):
 
 
 def start_new_cafe():
-    """Resets Stage to 1 and Day to 1 while keeping Stars, Prestige, Pantry, Menu, and CPU stats."""
     st.session_state.stage = 1
     st.session_state.day = 1
     st.session_state.streak = 0
@@ -209,6 +258,16 @@ def simulate_cpu_day():
             cpu["popularity"] = min(100, max(10, cpu["popularity"] + random.randint(-2, 4)))
 
 
+def build_zip_bundle(df, photos_dict):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("cafe_game_data.csv", df.to_csv(index=False))
+        for fname, img_bytes in photos_dict.items():
+            zf.writestr(f"photos/{fname}", img_bytes)
+    buf.seek(0)
+    return buf.getvalue()
+
+
 init_state()
 if st.session_state.current_customer is None and st.session_state.menu:
     st.session_state.current_customer = spawn_customer()
@@ -223,74 +282,188 @@ hud4.metric("🏪 Stage", st.session_state.stage)
 hud5.metric("📅 Day", st.session_state.day)
 hud6.selectbox("Difficulty", ["Easy", "Normal", "Hard"], key="difficulty")
 
-# Check Bankruptcy / Game Over
 if st.session_state.stars <= 0 and st.session_state.prestige <= 0:
     st.error("💔 Your cafe ran out of Stars and Prestige!")
     if st.button("🏪 Start New Cafe (Keep Pantry & Menu)", type="primary"):
         start_new_cafe()
         st.rerun()
 
-tab1, tab2 = st.tabs(["🌱 Tab 1: Field Botany & Stars", "☕ Tab 2: Cafe Kitchen & Rivals"])
+tab1, tab2 = st.tabs(["🌱 Tab 1: Plant Sightings & Field Log", "☕ Tab 2: Cafe Kitchen & Rivals"])
 
 # ==========================================
-# TAB 1: PLANT SUBMISSIONS & GPS
+# TAB 1: RESTORED PLANT SUBMISSION, CAMERA, GPS, STATE/COUNTY & TABLE
 # ==========================================
 with tab1:
-    st.subheader("📸 Submit Botanical Sightings for Stars")
-    st.caption("Upload or snap a plant sighting to earn ⭐ Stars for your cafe!")
+    st.subheader("🌿 Plant Sighting Submission & Field Log")
+    st.caption("Capture or upload plant sightings, autofill GPS coordinates, and earn ⭐ Stars for your cafe!")
 
-    gps_col1, gps_col2 = st.columns([1, 2])
-    lat_val = 34.6993
-    lon_val = -86.7483
-    with gps_col1:
+    # --- GPS AUTOFILL CONTROLS ---
+    gps_c1, gps_c2, gps_c3 = st.columns([1.2, 1.4, 1.4])
+    with gps_c1:
         if HAS_JS_EVAL:
-            if st.button("📍 Read Browser GPS"):
+            if st.button("📍 Get Live GPS Coordinates", use_container_width=True):
                 loc = get_geolocation()
                 if loc and "coords" in loc:
-                    st.session_state["gps_lat"] = loc["coords"]["latitude"]
-                    st.session_state["gps_lon"] = loc["coords"]["longitude"]
+                    st.session_state.gps_lat = float(loc["coords"]["latitude"])
+                    st.session_state.gps_lon = float(loc["coords"]["longitude"])
+                    st.session_state.gps_acc = float(loc["coords"].get("accuracy", 10.0))
+                    st.success("GPS coordinates updated!")
+                else:
+                    st.warning("Waiting for browser location permission...")
         else:
-            st.info("Using default coordinates (GPS helper optional).")
+            st.info("`streamlit-js-eval` not active; enter coordinates manually below.")
 
-    lat_input = st.number_input("Latitude", value=float(st.session_state.get("gps_lat", lat_val)), format="%.5f")
-    lon_input = st.number_input("Longitude", value=float(st.session_state.get("gps_lon", lon_val)), format="%.5f")
-
-    with st.form("plant_submit_form", clear_on_submit=True):
-        species = st.text_input("Plant / Specimen Name", placeholder="e.g., Wild Bergamot")
-        notes = st.text_area("Field Notes", placeholder="Habitat, bloom color, leaf shape...")
-        photo = st.file_uploader("Upload or Snap Plant Photo", type=["png", "jpg", "jpeg"])
-        submitted = st.form_submit_button("🌿 Submit Sighting (+75 ⭐)")
-
-        if submitted:
-            if not species.strip():
-                st.warning("Please enter a plant name first.")
-            else:
-                reward = 75 + (15 if photo is not None else 0)
-                st.session_state.stars += reward
-                new_row = pd.DataFrame(
-                    [
-                        {
-                            "Timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                            "Species": species.strip(),
-                            "Notes": notes.strip(),
-                            "Latitude": lat_input,
-                            "Longitude": lon_input,
-                            "Stars Earned": reward,
-                        }
-                    ]
-                )
-                st.session_state.plant_df = pd.concat([st.session_state.plant_df, new_row], ignore_index=True)
-                st.success(f"Logged **{species}** and earned **+{reward} ⭐**!")
-
-    if not st.session_state.plant_df.empty:
-        st.dataframe(st.session_state.plant_df, use_container_width=True)
-        csv_bytes = st.session_state.plant_df.to_csv(index=False).encode("utf-8")
-        st.download_button(
-            label="⬇️ Download Field Data (CSV)",
-            data=csv_bytes,
-            file_name="cafe_game_data.csv",
-            mime="text/csv",
+    with gps_c2:
+        lat_val = st.number_input(
+            "Latitude",
+            value=float(st.session_state.gps_lat),
+            format="%.6f",
+            key="lat_input_box",
         )
+        st.session_state.gps_lat = lat_val
+
+    with gps_c3:
+        lon_val = st.number_input(
+            "Longitude",
+            value=float(st.session_state.gps_lon),
+            format="%.6f",
+            key="lon_input_box",
+        )
+        st.session_state.gps_lon = lon_val
+
+    # --- PLANT SELECTION & LOCATION DROPDOWNS ---
+    sel_c1, sel_c2, sel_c3, sel_c4 = st.columns(4)
+    with sel_c1:
+        common_name = st.selectbox("Plant Common Name", list(PLANT_SPECIES.keys()))
+        if common_name == "Other / Custom":
+            custom_common = st.text_input("Enter Custom Common Name", placeholder="e.g., Sweetgum")
+            custom_sci = st.text_input("Enter Scientific Name", placeholder="e.g., Liquidambar styraciflua")
+            final_common = custom_common.strip()
+            final_sci = custom_sci.strip() if custom_sci.strip() else "Species undetermined"
+        else:
+            final_common = common_name
+            final_sci = PLANT_SPECIES[common_name]
+            st.caption(f"Scientific Name: *{final_sci}*")
+
+    with sel_c2:
+        detection_status = st.selectbox("Detection Status", ["Detected", "Undetected", "Treated / Managed"])
+
+    with sel_c3:
+        state_list = sorted(list(US_COUNTIES.keys()))
+        default_state_idx = state_list.index("Alabama") if "Alabama" in state_list else 0
+        selected_state = st.selectbox("State", state_list, index=default_state_idx)
+
+    with sel_c4:
+        counties_for_state = US_COUNTIES.get(selected_state, ["Unknown"])
+        default_county_idx = counties_for_state.index("Madison") if "Madison" in counties_for_state else 0
+        selected_county = st.selectbox("County", counties_for_state, index=default_county_idx)
+
+    # --- CAMERA INPUT (DEFAULT) OR FILE UPLOAD ---
+    cam_mode = st.radio(
+        "Photo Source",
+        ["📷 Built-in Camera", "📁 Upload Image File"],
+        horizontal=True,
+    )
+
+    captured_file = None
+    if cam_mode == "📷 Built-in Camera":
+        captured_file = st.camera_input(
+            "Take Plant Photo",
+            key=f"plant_camera_{st.session_state.cam_counter}",
+        )
+    else:
+        captured_file = st.file_uploader(
+            "Upload Plant Photo",
+            type=["png", "jpg", "jpeg"],
+            key=f"plant_uploader_{st.session_state.cam_counter}",
+        )
+
+    # Submit button disabled when plant name is empty
+    can_submit = bool(final_common)
+    if st.button("🌿 Submit Plant Sighting (+100 ⭐)", type="primary", disabled=not can_submit):
+        new_uuid = len(st.session_state.df) + 1
+        photo_filename = ""
+        reward = 100
+
+        if captured_file is not None:
+            img_bytes = captured_file.getvalue()
+            ext = "jpg" if "jpeg" in (captured_file.type or "jpeg") else "png"
+            photo_filename = f"sighting_{new_uuid}_{final_common.replace(' ', '_')}.{ext}"
+            st.session_state.saved_photos[photo_filename] = img_bytes
+            reward += 25
+
+        st.session_state.stars += reward
+
+        new_record = pd.DataFrame(
+            [
+                {
+                    "UUID": new_uuid,
+                    "Common Name": final_common,
+                    "Scientific Name": final_sci,
+                    "Status": detection_status,
+                    "Date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "State": selected_state,
+                    "County": selected_county,
+                    "Latitude": round(st.session_state.gps_lat, 6),
+                    "Longitude": round(st.session_state.gps_lon, 6),
+                    "Accuracy (m)": round(st.session_state.gps_acc, 1),
+                    "Photo File": photo_filename if photo_filename else "None",
+                    "Stars Earned": reward,
+                }
+            ]
+        )
+
+        st.session_state.df = pd.concat([st.session_state.df, new_record], ignore_index=True)
+        # Increment camera counter so the captured photo widget auto-clears after submission
+        st.session_state.cam_counter += 1
+        st.success(f"Saved **{final_common}** (*{final_sci}*) and earned **+{reward} ⭐**!")
+        st.rerun()
+
+    st.divider()
+
+    # --- SAVED RECORDS DATA EDITOR (DELETE ROWS ALLOWED, CELL EDITING LOCKED) & MAP ---
+    st.markdown("### 📊 Saved Plant Sightings Log")
+    if st.session_state.df.empty:
+        st.info("No plant sightings logged yet. Submit one above to earn ⭐ Stars!")
+    else:
+        edited_df = st.data_editor(
+            st.session_state.df,
+            num_rows="dynamic",
+            disabled=list(st.session_state.df.columns),
+            use_container_width=True,
+            key="sightings_editor",
+        )
+        if len(edited_df) != len(st.session_state.df):
+            st.session_state.df = edited_df.reset_index(drop=True)
+            st.rerun()
+
+        # Map of logged coordinates
+        map_df = st.session_state.df[["Latitude", "Longitude"]].dropna().rename(
+            columns={"Latitude": "lat", "Longitude": "lon"}
+        )
+        if not map_df.empty:
+            st.map(map_df)
+
+        # CSV & ZIP Downloads
+        dl_c1, dl_c2 = st.columns(2)
+        with dl_c1:
+            csv_data = st.session_state.df.to_csv(index=False).encode("utf-8")
+            st.download_button(
+                label="⬇️ Download CSV (cafe_game_data.csv)",
+                data=csv_data,
+                file_name="cafe_game_data.csv",
+                mime="text/csv",
+                use_container_width=True,
+            )
+        with dl_c2:
+            zip_data = build_zip_bundle(st.session_state.df, st.session_state.saved_photos)
+            st.download_button(
+                label="📦 Download CSV + Photos Bundle (.zip)",
+                data=zip_data,
+                file_name="cafe_game_bundle.zip",
+                mime="application/zip",
+                use_container_width=True,
+            )
 
 # ==========================================
 # TAB 2: INTERACTIVE COOKING MINI-GAME & RIVALS
@@ -317,7 +490,6 @@ with tab2:
             st.session_state.current_customer = spawn_customer()
 
         ticket = st.session_state.current_customer
-        # Sync latest price & hidden sweet spot from menu in case user edited price
         matching_menu = next((m for m in st.session_state.menu if m["name"] == ticket["item_name"]), None)
         if matching_menu is None:
             st.session_state.current_customer = spawn_customer()
@@ -329,10 +501,9 @@ with tab2:
 
         kitchen_left, kitchen_right = st.columns([1.2, 1.8])
 
-        # Left: Customer Order Ticket
         with kitchen_left:
             with st.container(border=True):
-                st.markdown(f"#### 🧾 Order Ticket")
+                st.markdown("#### 🧾 Order Ticket")
                 st.markdown(f"**Customer:** {ticket['customer']}")
                 st.caption(ticket["bio"])
                 st.markdown(f"**Wants:** `{ticket['item_name']}` (**{ticket['price']} ⭐**)")
@@ -353,7 +524,6 @@ with tab2:
                     st.session_state.current_customer = spawn_customer()
                     st.rerun()
 
-        # Right: Interactive Mixing Bowl, Heat Dial, and Serve Action
         with kitchen_right:
             with st.container(border=True):
                 st.markdown("#### 🥣 Step 1: Toss Ingredients into the Shaker / Pitcher")
@@ -373,7 +543,6 @@ with tab2:
                             st.session_state.mixing_bowl.append(ing)
                             st.rerun()
 
-                # Visual Mixing Bowl Display
                 if st.session_state.mixing_bowl:
                     bowl_icons = "  ➕  ".join(
                         [
@@ -423,23 +592,19 @@ with tab2:
                         key="brew_style",
                     )
 
-                # Step 3: Brew & Serve!
                 if st.button(
                     f"🔔 Ring Bell & Serve {ticket['item_name']}!",
                     type="primary",
                     use_container_width=True,
                     disabled=len(st.session_state.mixing_bowl) == 0,
                 ):
-                    # Count ingredients used in bowl
                     bowl_counts = {}
                     for ing in st.session_state.mixing_bowl:
                         bowl_counts[ing] = bowl_counts.get(ing, 0) + 1
 
-                    # Deduct used ingredients from pantry
                     for ing, qty in bowl_counts.items():
                         st.session_state.pantry[ing]["stock"] = max(0, st.session_state.pantry[ing]["stock"] - qty)
 
-                    # Evaluate Mini-Game Accuracy
                     recipe_exact = bowl_counts == ticket["recipe"]
                     temp_diff = abs(chosen_temp - ticket["target_temp"])
                     style_exact = chosen_style == ticket["target_style"]
@@ -486,7 +651,6 @@ with tab2:
                             f"❌ {ticket['customer']} passed on **{ticket['item_name']}** ({price} ⭐) — {reaction}"
                         )
 
-                    # Advance Day & Spawn Next Customer
                     st.session_state.mixing_bowl = []
                     st.session_state.current_customer = spawn_customer()
                     st.session_state.day += 1
