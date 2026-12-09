@@ -13,12 +13,12 @@ from streamlit_js_eval import get_geolocation, streamlit_js_eval
 from us_counties import US_COUNTIES
 
 # ==============================================================================
-# 1. APP CONFIGURATION & CONSTANTS
+# 1. APP CONFIGURATION & STYLING
 # ==============================================================================
 
-st.set_page_config(page_title="Cafe Game", page_icon="🕹")
+st.set_page_config(page_title="Cafe Game", page_icon="🕹", layout="centered")
 
-# Hide zero-height background iframes created by streamlit_js_eval
+# Hide invisible zero-height component iframes created by streamlit_js_eval
 st.markdown(
     """
     <style>
@@ -35,10 +35,42 @@ st.markdown(
 
 US_STATES = sorted(list(US_COUNTIES.keys()))
 
-# ==============================================================================
-# 2. HELPER FUNCTIONS (GEOCODING, COUNTY MATCHING, ZIP & CAMERA)
-# ==============================================================================
+PLANT_SPECIES = {
+    "Chinese privet": "Ligustrum sinense",
+    "Japanese honeysuckle": "Lonicera japonica",
+    "English Ivy": "Hedera helix",
+    "Sacred bamboo": "Nandina domestica",
+    "Mimosa tree": "Albizia julibrissin",
+    "Tree of heaven": "Ailanthus altissima",
+    "Princess Tree": "Paulownia tomentosa",
+    "Bradford Pear": "Pyrus calleryana",
+    "Multiflora rose": "Rosa multiflora",
+    "leatherleaf mahonia": "Mahonia bealei",
+}
 
+OWNERSHIP_OPTIONS = [
+    "Unknown",
+    "Herbarium/Literature/Museum",
+    "Federal Agency",
+    "State Agency",
+    "County Government",
+    "Joint Federal/State/County",
+    "City Government",
+    "Tribal Government",
+    "Municipality",
+    "University",
+    "Non-profit",
+    "Not-for-profit",
+    "Private Group",
+    "Regulating Authority",
+    "Special Interest Group",
+    "Individual Growers/Crop Consultants/Other Professional",
+    "General Public",
+]
+
+# ==============================================================================
+# 2. HELPER FUNCTIONS
+# ==============================================================================
 
 @st.cache_data(show_spinner=False)
 def lookup_state_and_county(lat: float, lon: float):
@@ -62,20 +94,13 @@ def lookup_state_and_county(lat: float, lon: float):
                 or address.get("city")
                 or ""
             )
-            for suffix in [
-                " County",
-                " Parish",
-                " Borough",
-                " Census Area",
-                " Municipality",
-            ]:
+            for suffix in [" County", " Parish", " Borough", " Census Area", " Municipality"]:
                 if raw_county.endswith(suffix):
                     raw_county = raw_county[: -len(suffix)]
                     break
             return state, raw_county.strip()
     except Exception:
         return "", ""
-
 
 def match_county_in_state(state: str, detected_county: str) -> str:
     counties = US_COUNTIES.get(state, [])
@@ -92,7 +117,6 @@ def match_county_in_state(state: str, detected_county: str) -> str:
             return c
     return counties[0]
 
-
 def create_submission_zip(df: pd.DataFrame, images_dict: dict) -> bytes:
     zip_buffer = io.BytesIO()
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -103,12 +127,11 @@ def create_submission_zip(df: pd.DataFrame, images_dict: dict) -> bytes:
     zip_buffer.seek(0)
     return zip_buffer.getvalue()
 
-
 def render_live_camera_viewfinder(facing_mode: str):
     camera_html = f"""
-    <div style="font-family: sans-serif; border: 1px solid #ddd; border-radius: 8px; padding: 10px; background: #fafafa;">
-        <video id="cam-video" autoplay playsinline muted style="width: 100%; max-height: 280px; border-radius: 6px; background: #000; display: block;"></video>
-        <div id="cam-msg" style="font-size: 12px; color: #555; margin-top: 6px;">Starting {facing_mode} camera preview...</div>
+    <div style="font-family: sans-serif; border: 1px solid #ddd; border-radius: 8px; padding: 10px; background: #111;">
+        <video id="cam-video" autoplay playsinline style="width: 100%; max-height: 280px; border-radius: 6px; background: #000; display: block;"></video>
+        <div id="cam-msg" style="font-size: 12px; color: #ccc; margin-top: 6px;">Active lens: {facing_mode}</div>
     </div>
     <script>
     (async function() {{
@@ -120,21 +143,18 @@ def render_live_camera_viewfinder(facing_mode: str):
                 audio: false
             }});
             video.srcObject = stream;
-            msg.style.color = "#2ca02c";
-            msg.textContent = "Live preview active (" + "{facing_mode}" + "). Click 'Capture Photo Now' below when ready.";
         }} catch (e) {{
-            msg.style.color = "#d9534f";
+            msg.style.color = "#ff6b6b";
             msg.textContent = "Preview unavailable: " + e.message;
         }}
     }})();
     </script>
     """
-    components.html(camera_html, height=330)
+    components.html(camera_html, height=325)
 
-
-def capture_frame_from_camera(facing_mode: str, key: str):
+def capture_frame_from_camera(facing_mode: str, req_id: int):
     js_code = f"""
-    (async () => {{
+    new Promise(async (resolve) => {{
         try {{
             const stream = await navigator.mediaDevices.getUserMedia({{
                 video: {{ facingMode: "{facing_mode}" }},
@@ -145,55 +165,49 @@ def capture_frame_from_camera(facing_mode: str, key: str):
             video.muted = true;
             video.srcObject = stream;
 
-            await new Promise((resolve) => {{
-                video.onloadedmetadata = () => resolve();
-                setTimeout(resolve, 2500);
+            await new Promise((res) => {{
+                video.onloadedmetadata = () => res();
             }});
             await video.play();
             await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
-            const w = video.videoWidth || 640;
-            const h = video.videoHeight || 480;
             const canvas = document.createElement('canvas');
-            canvas.width = w;
-            canvas.height = h;
-            canvas.getContext('2d').drawImage(video, 0, 0, w, h);
-
+            canvas.width = video.videoWidth || 640;
+            canvas.height = video.videoHeight || 480;
+            canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
             const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-            stream.getTracks().forEach((t) => t.stop());
-            return dataUrl;
-        }} catch (err) {{
-            return "ERROR:" + (err && err.message ? err.message : String(err));
-        }}
-    }})()
-    """
-    return streamlit_js_eval(js_expressions=js_code, key=key)
 
+            stream.getTracks().forEach(t => t.stop());
+            resolve({{ status: "ok", dataUrl: dataUrl }});
+        }} catch (err) {{
+            resolve({{ status: "error", message: err.message || String(err) }});
+        }}
+    }})
+    """
+    return streamlit_js_eval(js_expressions=js_code, key=f"cam_snap_{req_id}")
 
 # ==============================================================================
 # 3. SESSION STATE INITIALIZATION & CALLBACKS
 # ==============================================================================
 
-if "do_not_do" not in st.session_state:
-    st.session_state.do_not_do = False
-if "Data_for_map" not in st.session_state:
-    st.session_state.Data_for_map = []
-if "df" not in st.session_state:
-    st.session_state.df = None
 if "UUID" not in st.session_state:
     st.session_state.UUID = 0
 if "pandas_data" not in st.session_state:
     st.session_state.pandas_data = []
+if "df" not in st.session_state:
+    st.session_state.df = None
 if "stars" not in st.session_state:
     st.session_state.stars = 0
 if "uploaded_images" not in st.session_state:
     st.session_state.uploaded_images = {}
-if "gps_banner" not in st.session_state:
-    st.session_state.gps_banner = ""
-if "fetch_gps" not in st.session_state:
-    st.session_state.fetch_gps = False
+
+# GPS & Camera state
 if "gps_req_count" not in st.session_state:
     st.session_state.gps_req_count = 0
+if "gps_banner" not in st.session_state:
+    st.session_state.gps_banner = ""
+if "photo_widget_nonce" not in st.session_state:
+    st.session_state.photo_widget_nonce = 0
 if "capture_cam_active" not in st.session_state:
     st.session_state.capture_cam_active = False
 if "capture_cam_count" not in st.session_state:
@@ -201,7 +215,9 @@ if "capture_cam_count" not in st.session_state:
 if "custom_cam_bytes" not in st.session_state:
     st.session_state.custom_cam_bytes = None
 
-# Widget-bound session state keys
+# Form input keys
+if "reporter_input" not in st.session_state:
+    st.session_state.reporter_input = ""
 if "state_input" not in st.session_state:
     st.session_state.state_input = "Alabama"
 if "county_input" not in st.session_state:
@@ -213,83 +229,81 @@ if "lon_input" not in st.session_state:
 if "acc_input" not in st.session_state:
     st.session_state.acc_input = 5
 
-
 def on_state_change():
     selected_state = st.session_state.state_input
     counties = US_COUNTIES.get(selected_state, [])
-    if counties and st.session_state.county_input not in counties:
-        st.session_state.county_input = counties[0]
-
+    st.session_state.county_input = counties[0] if counties else ""
 
 def claim_stars_and_reset():
     earned = st.session_state.UUID * 100
     st.session_state.stars += earned
-    st.toast(f"you have been givein ⭐️{earned} stars", duration="long")
+    st.toast(f"You have been given ⭐️{earned} stars!", duration="long")
     st.session_state.pandas_data = []
-    st.session_state.Data_for_map = []
     st.session_state.uploaded_images = {}
     st.session_state.df = None
     st.session_state.UUID = 0
-    st.session_state.custom_cam_bytes = None
-
 
 # ==============================================================================
 # 4. TABS LAYOUT
 # ==============================================================================
 
-tab1, tab2 = st.tabs(["Git more stars", "Play Cafe Game"])
+tab1, tab2 = st.tabs(["⭐️ Get More Stars", "🕹 Play Cafe Game"])
 
 with tab1:
     st.title("🕹 Cafe Game")
-    cl1, cl2, cl3, cl4 = st.columns(4)
 
-    st.markdown(
-        """ This app will take a picture and uplod it to 
-    [bugwood.org](https://bugwood.org) through [Edd Maps](https://eddmaps.org). 
-    Edd maps is doing what this app is doing but Edd maps is not fun so we are 
-    going to gamify it and :rainbow[make it fun!] """
-    )
+    top_left, top_right = st.columns([3, 1])
+    with top_left:
+        st.markdown(
+            """Take a plant photo and prepare your observation for 
+            [Bugwood.org](https://bugwood.org) & [EDDMapS](https://eddmaps.org) — 
+            and :rainbow[earn stars to upgrade your cafe!]"""
+        )
+    with top_right:
+        st.metric("Your Stars", f"⭐️ {st.session_state.stars}")
 
-    cl1.info(f"⭐️{st.session_state.stars}")
+    with st.expander("ℹ️ How to Use", expanded=False):
+        st.markdown(
+            """
+            1. **Auto-Fill GPS** (or enter your State, County, and Coordinates).
+            2. **Take or Upload a Photo** of the plant.
+            3. **Fill in Observation Details** and click **Submit Observation** to earn **⭐️100** per record.
+            4. **Download your ZIP** (`cafe_game_data.csv` + photos) to claim your stars, then switch to **Play Cafe Game**!
+            """
+        )
 
-    st.header("how to use")
-    st.markdown(
-        """go to add a Submission for ⭐️100. enter the promts and continue 
-    do not worry all this data is chacked by hand. to play the game shwich the tab to 'Play Cafe Game' """
-    )
-
-    st.header("cafe state")
+    st.subheader("☕ Current Cafe State")
     if st.session_state.stars < 500:
-        st.image("images/cafe_bad.jpg")
+        st.image("images/cafe_bad.jpg", use_container_width=True)
     elif st.session_state.stars < 1000:
-        st.image("images/cafe_basic.jpg")
+        st.image("images/cafe_basic.jpg", use_container_width=True)
     elif st.session_state.stars < 1500:
-        st.image("images/cafe_cozy.jpg")
+        st.image("images/cafe_cozy.jpg", use_container_width=True)
     elif st.session_state.stars < 2000:
-        st.image("images/cafe_great.jpg")
+        st.image("images/cafe_great.jpg", use_container_width=True)
     else:
-        st.image("images/cafe_best.jpg")
+        st.image("images/cafe_best.jpg", use_container_width=True)
+
+    st.divider()
 
     # ==========================================================================
-    # 5. ADD NEW SUBMISSION (GPS, CAMERA & FORM)
+    # 5. ADD NEW SUBMISSION (GROUPED CARDS & 2-COLUMN LAYOUT)
     # ==========================================================================
 
-    st.header("add a Submission for ⭐️100")
+    st.header("➕ Add a Submission for ⭐️100")
 
-    if st.session_state.gps_banner:
-        st.success(st.session_state.gps_banner)
+    # --- CARD 1: LOCATION & GPS ---
+    with st.container(border=True):
+        st.subheader("1. Location & GPS")
 
-    if st.button("📍 Auto-Fill GPS, State & County", use_container_width=True):
-        st.session_state.fetch_gps = True
-        st.session_state.gps_req_count += 1
+        if st.button("📍 Auto-Fill GPS, State & County", use_container_width=True):
+            st.session_state.gps_req_count += 1
 
-    if st.session_state.fetch_gps:
-        with st.spinner("Requesting GPS coordinates from your device..."):
+        if st.session_state.gps_req_count > 0:
             loc = get_geolocation(
-                component_key=f"geo_req_{st.session_state.gps_req_count}"
+                component_key=f"cafe_gps_{st.session_state.gps_req_count}"
             )
-        if loc is not None:
-            if isinstance(loc, dict) and "coords" in loc:
+            if loc and isinstance(loc, dict) and "coords" in loc:
                 parsed_lat = round(float(loc["coords"]["latitude"]), 6)
                 parsed_lon = round(float(loc["coords"]["longitude"]), 6)
                 parsed_acc = min(
@@ -304,227 +318,218 @@ with tab1:
                 st.session_state.lon_input = parsed_lon
                 st.session_state.acc_input = parsed_acc
 
-                matched_county = ""
-                if detected_state in US_COUNTIES:
+                if detected_state in US_STATES:
                     st.session_state.state_input = detected_state
-                    matched_county = match_county_in_state(
+                    st.session_state.county_input = match_county_in_state(
                         detected_state, detected_county
                     )
-                    st.session_state.county_input = matched_county
 
-                loc_label = f"{matched_county}, {detected_state}".strip(", ")
+                loc_label = (
+                    f"{st.session_state.county_input}, {st.session_state.state_input}"
+                )
                 st.session_state.gps_banner = (
                     f"GPS locked: ({parsed_lat:.6f}, {parsed_lon:.6f}) | "
-                    f"Accuracy: ~{parsed_acc}m"
-                    + (f" | Location: {loc_label}" if loc_label else "")
+                    f"Accuracy: ~{parsed_acc}m | {loc_label}"
                 )
-                st.session_state.fetch_gps = False
+                st.session_state.gps_req_count = 0
                 st.rerun()
-            elif isinstance(loc, dict) and "error" in loc:
-                st.error(
-                    f"GPS error: {loc['error'].get('message', 'Permission denied or unavailable')}."
-                )
-                st.session_state.fetch_gps = False
 
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Detected Latitude", f"{st.session_state.lat_input:.6f}")
-    c2.metric("Detected Longitude", f"{st.session_state.lon_input:.6f}")
-    c3.metric("Uncertainty (m)", f"{st.session_state.acc_input} m")
+        if st.session_state.gps_banner:
+            st.success(st.session_state.gps_banner)
 
-    photo_mode = st.radio(
-        "Choose photo input method",
-        [
-            "Standard Streamlit Camera",
-            "Front / Rear Camera Toggle",
-            "Upload an Image File",
-        ],
-        horizontal=True,
-    )
+        loc_col1, loc_col2 = st.columns(2)
+        with loc_col1:
+            State = st.selectbox(
+                "State *",
+                US_STATES,
+                key="state_input",
+                on_change=on_state_change,
+            )
+        with loc_col2:
+            available_counties = US_COUNTIES.get(State, [])
+            if (
+                st.session_state.county_input not in available_counties
+                and available_counties
+            ):
+                st.session_state.county_input = available_counties[0]
+            County = st.selectbox(
+                "County *",
+                available_counties,
+                key="county_input",
+            )
 
-    captured_photo = None
-    if photo_mode == "Standard Streamlit Camera":
-        st.session_state.custom_cam_bytes = None
-        captured_photo = st.camera_input("Take a picture of the plant")
+        coord_col1, coord_col2, coord_col3 = st.columns(3)
+        with coord_col1:
+            Latitude_Decimal = st.number_input(
+                "Latitude *",
+                format="%.6f",
+                step=0.000001,
+                key="lat_input",
+            )
+        with coord_col2:
+            Longitude_Decimal = st.number_input(
+                "Longitude *",
+                format="%.6f",
+                step=0.000001,
+                key="lon_input",
+            )
+        with coord_col3:
+            CoordinateUncertaintyInMeters = st.selectbox(
+                "Uncertainty (m)",
+                list(range(1, 14)),
+                key="acc_input",
+            )
 
-    elif photo_mode == "Front / Rear Camera Toggle":
-        lens_choice = st.radio(
-            "Select Camera Lens",
-            ["Rear Camera (Environment)", "Front Camera (Selfie)"],
+    # --- CARD 2: PLANT PHOTO ---
+    with st.container(border=True):
+        st.subheader("2. Plant Photo *")
+
+        photo_mode = st.radio(
+            "Photo Source",
+            [
+                "Standard Streamlit Camera",
+                "Front / Rear Camera Toggle",
+                "Upload an Image File",
+            ],
             horizontal=True,
         )
-        facing = "environment" if "Rear" in lens_choice else "user"
 
-        if not st.session_state.capture_cam_active:
-            render_live_camera_viewfinder(facing)
+        nonce = st.session_state.photo_widget_nonce
+        captured_bytes = None
+        captured_ext = "jpg"
 
-        if st.button("📸 Capture Photo Now", use_container_width=True):
-            st.session_state.capture_cam_active = True
-            st.session_state.capture_cam_count += 1
-            st.rerun()
-
-        if st.session_state.capture_cam_active:
-            with st.spinner("Capturing photo from camera..."):
-                raw_result = capture_frame_from_camera(
-                    facing, key=f"cam_snap_{st.session_state.capture_cam_count}"
-                )
-            if raw_result is not None:
-                if isinstance(raw_result, str) and raw_result.startswith(
-                    "data:image/"
-                ):
-                    _, b64_data = raw_result.split(",", 1)
-                    st.session_state.custom_cam_bytes = base64.b64decode(b64_data)
-                    st.session_state.capture_cam_active = False
-                    st.rerun()
-                elif isinstance(raw_result, str) and raw_result.startswith("ERROR:"):
-                    st.error(f"Camera capture failed: {raw_result[6:]}")
-                    st.session_state.capture_cam_active = False
-
-        if st.session_state.custom_cam_bytes is not None:
-            st.success("Photo captured and ready to attach to your submission!")
-            st.image(
-                st.session_state.custom_cam_bytes,
-                caption="Captured Preview",
-                use_container_width=True,
+        if photo_mode == "Standard Streamlit Camera":
+            cam_file = st.camera_input(
+                "Take a picture of the plant",
+                key=f"std_cam_{nonce}",
             )
-            if st.button("Retake Photo"):
-                st.session_state.custom_cam_bytes = None
-                st.rerun()
+            if cam_file is not None:
+                captured_bytes = cam_file.getvalue()
 
-    else:
-        st.session_state.custom_cam_bytes = None
-        captured_photo = st.file_uploader(
-            "Upload a plant photo",
-            type=["jpg", "jpeg", "png"],
-        )
+        elif photo_mode == "Front / Rear Camera Toggle":
+            lens_choice = st.radio(
+                "Select Lens",
+                ["Rear Camera (Environment)", "Front Camera (Selfie)"],
+                horizontal=True,
+            )
+            facing = "environment" if "Rear" in lens_choice else "user"
 
-    # State selector outside st.form so changing State immediately refreshes County list
-    State = st.selectbox(
-        "slect the state you are in",
-        US_STATES,
-        key="state_input",
-        on_change=on_state_change,
+            if not st.session_state.capture_cam_active:
+                render_live_camera_viewfinder(facing)
+
+            btn_c1, btn_c2 = st.columns(2)
+            with btn_c1:
+                if st.button("📸 Capture Photo Now", use_container_width=True):
+                    st.session_state.capture_cam_count += 1
+                    st.session_state.capture_cam_active = True
+                    st.rerun()
+            with btn_c2:
+                if st.session_state.custom_cam_bytes is not None:
+                    if st.button("🔄 Retake Photo", use_container_width=True):
+                        st.session_state.custom_cam_bytes = None
+                        st.session_state.capture_cam_active = False
+                        st.rerun()
+
+            if st.session_state.capture_cam_active:
+                snap_res = capture_frame_from_camera(
+                    facing, st.session_state.capture_cam_count
+                )
+                if isinstance(snap_res, dict):
+                    if snap_res.get("status") == "ok" and snap_res.get("dataUrl"):
+                        header, b64data = snap_res["dataUrl"].split(",", 1)
+                        st.session_state.custom_cam_bytes = base64.b64decode(b64data)
+                        st.session_state.capture_cam_active = False
+                        st.rerun()
+                    elif snap_res.get("status") == "error":
+                        st.error(f"Camera capture failed: {snap_res.get('message')}")
+                        st.session_state.capture_cam_active = False
+
+            if st.session_state.custom_cam_bytes is not None:
+                st.image(
+                    st.session_state.custom_cam_bytes,
+                    caption="Captured Photo Ready",
+                    use_container_width=True,
+                )
+                captured_bytes = st.session_state.custom_cam_bytes
+
+        else:
+            up_file = st.file_uploader(
+                "Upload a plant photo",
+                type=["jpg", "jpeg", "png"],
+                key=f"file_up_{nonce}",
+            )
+            if up_file is not None:
+                captured_bytes = up_file.getvalue()
+                if "." in up_file.name:
+                    captured_ext = up_file.name.split(".")[-1].lower()
+
+    # --- CARD 3: OBSERVATION DETAILS ---
+    with st.container(border=True):
+        st.subheader("3. Observation Details")
+
+        det_col1, det_col2 = st.columns(2)
+        with det_col1:
+            Reporter = st.text_input(
+                "Reporter Name *",
+                placeholder="Enter your name",
+                key="reporter_input",
+            )
+        with det_col2:
+            ReportOwnershipID = st.selectbox(
+                "Report Ownership ID",
+                OWNERSHIP_OPTIONS,
+            )
+
+        plant_col1, plant_col2 = st.columns(2)
+        with plant_col1:
+            CommonName = st.selectbox(
+                "Plant Common Name *",
+                list(PLANT_SPECIES.keys()),
+            )
+            ScientificName = PLANT_SPECIES[CommonName]
+            st.caption(f"Scientific Name: *{ScientificName}*")
+        with plant_col2:
+            OccurrenceStatus = st.radio(
+                "Occurrence Status *",
+                ["Detected", "Undetected"],
+                horizontal=True,
+            )
+
+    # --- REQUIRED FIELD VALIDATION & SUBMIT ---
+    missing_fields = []
+    if not Reporter.strip():
+        missing_fields.append("Reporter Name")
+    if not State:
+        missing_fields.append("State")
+    if not County:
+        missing_fields.append("County")
+    if Latitude_Decimal == 0.0 and Longitude_Decimal == 0.0:
+        missing_fields.append("Latitude & Longitude")
+    if captured_bytes is None:
+        missing_fields.append("Plant Photo")
+
+    if missing_fields:
+        st.caption(f"Required to submit: {', '.join(missing_fields)}")
+
+    submitted = st.button(
+        "✅ Submit Observation (+⭐️100)",
+        type="primary",
+        use_container_width=True,
+        disabled=len(missing_fields) > 0,
     )
 
-    available_counties = US_COUNTIES.get(State, [])
-    if available_counties and st.session_state.county_input not in available_counties:
-        st.session_state.county_input = available_counties[0]
-
-    with st.form("git_plant_info_form"):
-        Reporter = st.text_input("enter yore name")
-
-        ReportOwnershipID = st.selectbox(
-            "put in yore ReportOwnershipID (If known, the owner of the data)",
-            [
-                "Unknown",
-                "Herbarium/Literature/Museum",
-                "Federal Agency",
-                "State Agency",
-                "County Government",
-                "Joint Federal/State/County",
-                "City Government",
-                "Tribal Government",
-                "Municipality",
-                "University",
-                "Non-profit",
-                "Not-for-profit",
-                "Private Group",
-                "Regulating Authority",
-                "Special Interest Group",
-                "Individual Growers/Crop Consultants/Other Professional",
-                "General Public",
-            ],
-        )
-
-        plant_names = [
-            "Chinese privet",
-            "Japanese honeysuckle",
-            "English Ivy",
-            "Sacred bamboo",
-            "Mimosa tree",
-            "Tree of heaven",
-            "Princess Tree",
-            "Bradford Pear",
-            "Multiflora rose",
-            "leatherleaf mahonia",
-        ]
-
-        plant_scientific = [
-            "Ligustrum sinense",
-            "Lonicera japonica",
-            "Hedera helix",
-            "Nandina domestica",
-            "Albizia julibrissin",
-            "Ailanthus altissima",
-            "Paulownia tomentosa",
-            "Pyrus calleryana",
-            "Rosa multiflora",
-            "Mahonia bealei",
-        ]
-
-        CommonName = st.selectbox("slect plant CommonName", plant_names)
-        ScientificName = plant_scientific[plant_names.index(CommonName)]
-
-        OccurrenceStatus = st.radio(
-            "slect Occurrence Status", ["Detected", "Undetected"]
-        )
-
-        County = st.selectbox(
-            f"slect the county in {State}",
-            available_counties,
-            key="county_input",
-        )
-
-        Latitude_Decimal = st.number_input(
-            "Enter your Latitude",
-            format="%.6f",
-            step=0.000001,
-            key="lat_input",
-        )
-
-        Longitude_Decimal = st.number_input(
-            "Enter your Longitude",
-            format="%.6f",
-            step=0.000001,
-            key="lon_input",
-        )
-
-        CoordinateUncertaintyInMeters = st.selectbox(
-            "Enter your Coordinate Uncertainty In Meters",
-            list(range(1, 14)),
-            key="acc_input",
-        )
-
-        submitted = st.form_submit_button("submit")
-
     if submitted:
-        st.session_state.do_not_do = False
         ObservationDate = datetime.datetime.now().strftime("%m/%d/%Y")
-
         st.session_state.UUID += 1
-        img_filename = ""
 
-        if (
-            photo_mode == "Front / Rear Camera Toggle"
-            and st.session_state.custom_cam_bytes is not None
-        ):
-            img_filename = (
-                f"UUID_{st.session_state.UUID}_{CommonName.replace(' ', '_')}.jpg"
-            )
-            st.session_state.uploaded_images[
-                img_filename
-            ] = st.session_state.custom_cam_bytes
-            st.session_state.custom_cam_bytes = None
-        elif captured_photo is not None:
-            raw_name = getattr(captured_photo, "name", "camera_capture.jpg")
-            ext = raw_name.split(".")[-1] if "." in raw_name else "jpg"
-            img_filename = (
-                f"UUID_{st.session_state.UUID}_{CommonName.replace(' ', '_')}.{ext}"
-            )
-            st.session_state.uploaded_images[img_filename] = captured_photo.getvalue()
+        img_filename = (
+            f"UUID_{st.session_state.UUID}_{CommonName.replace(' ', '_')}.{captured_ext}"
+        )
+        st.session_state.uploaded_images[img_filename] = captured_bytes
 
-        new = {
+        new_row = {
             "UUID": st.session_state.UUID,
-            "Reporter": Reporter,
+            "Reporter": Reporter.strip(),
             "ReportOwnershipID": ReportOwnershipID,
             "ScientificName": ScientificName,
             "CommonName": CommonName,
@@ -542,7 +547,14 @@ with tab1:
             "ImageFileName": img_filename,
         }
 
-        st.session_state.pandas_data.append(new)
+        st.session_state.pandas_data.append(new_row)
+
+        # Auto-clear captured photo state so the next entry starts fresh
+        st.session_state.photo_widget_nonce += 1
+        st.session_state.custom_cam_bytes = None
+        st.session_state.capture_cam_active = False
+
+        st.toast(f"Added {CommonName} (#{st.session_state.UUID})!", icon="🌿")
         st.rerun()
 
     # ==========================================================================
@@ -550,11 +562,14 @@ with tab1:
     # ==========================================================================
 
     if st.session_state.pandas_data:
-        clolum_names = list(st.session_state.pandas_data[0].keys())
+        st.divider()
+        st.header("📋 Recorded Observations")
+
+        col_names = list(st.session_state.pandas_data[0].keys())
         st.session_state.df = pd.DataFrame(st.session_state.pandas_data)
 
         st.session_state.df = st.data_editor(
-            st.session_state.df, num_rows="delete", disabled=clolum_names
+            st.session_state.df, num_rows="delete", disabled=col_names
         )
 
         if (
@@ -578,14 +593,14 @@ with tab1:
             st.rerun()
 
         if st.session_state.uploaded_images:
-            st.subheader("Captured Plant Photos")
+            st.subheader("🖼️ Captured Plant Photos")
             img_cols = st.columns(3)
             for idx, (fname, fbytes) in enumerate(
                 st.session_state.uploaded_images.items()
             ):
                 img_cols[idx % 3].image(fbytes, caption=fname, use_container_width=True)
 
-        st.header("Plots of Coordinats")
+        st.subheader("🗺️ Plots of Coordinates")
         try:
             st.map(
                 st.session_state.df,
@@ -594,9 +609,10 @@ with tab1:
                 size="CoordinateUncertaintyInMeters",
             )
         except st.errors.StreamlitAPIException:
-            st.error("Not valeid Coordinats")
+            st.error("Invalid Coordinates")
 
-        st.code(st.session_state.df.to_csv(index=False), language="csv")
+        with st.expander("📄 Preview Raw CSV (`cafe_game_data.csv`)", expanded=False):
+            st.code(st.session_state.df.to_csv(index=False), language="csv")
 
     zip_bytes = (
         create_submission_zip(st.session_state.df, st.session_state.uploaded_images)
@@ -605,26 +621,27 @@ with tab1:
     )
 
     st.download_button(
-        label="download zip (csv + photos) and git stars!",
+        label=f"📦 Download ZIP (CSV + Photos) & Claim ⭐️{st.session_state.UUID * 100}",
         data=zip_bytes,
         file_name="cafe_game_submissions.zip",
         mime="application/zip",
+        type="primary",
+        use_container_width=True,
         disabled=st.session_state.UUID == 0,
         on_click=claim_stars_and_reset,
     )
 
 with tab2:
     st.title("🕹 Cafe Game")
-    cl1, cl2, cl3, cl4 = st.columns(4)
-    cl1.info(f"⭐️{st.session_state.stars}")
-    st.header("cafe state")
+    st.metric("Available Stars", f"⭐️ {st.session_state.stars}")
+    st.subheader("Cafe State")
     if st.session_state.stars < 500:
-        st.image("images/cafe_bad.jpg")
+        st.image("images/cafe_bad.jpg", use_container_width=True)
     elif st.session_state.stars < 1000:
-        st.image("images/cafe_basic.jpg")
+        st.image("images/cafe_basic.jpg", use_container_width=True)
     elif st.session_state.stars < 1500:
-        st.image("images/cafe_cozy.jpg")
+        st.image("images/cafe_cozy.jpg", use_container_width=True)
     elif st.session_state.stars < 2000:
-        st.image("images/cafe_great.jpg")
+        st.image("images/cafe_great.jpg", use_container_width=True)
     else:
-        st.image("images/cafe_best.jpg")
+        st.image("images/cafe_best.jpg", use_container_width=True)
