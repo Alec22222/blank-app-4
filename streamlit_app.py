@@ -520,8 +520,7 @@ with tab2:
             m_col1, m_col2, m_col3 = st.columns([3, 2, 1])
             ing_text = ", ".join([f"{q}x {k}" for k, q in item["ingredients"].items()])
             with m_col1:
-                st.markdown(f"**{item['name']}**  
-_{ing_text}_")
+                st.markdown(f"**{item['name']}**  _{ing_text}_")
             with m_col2:
                 new_price = st.number_input(
                     f"Price (⭐) — {item['name']}",
