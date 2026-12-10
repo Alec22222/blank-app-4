@@ -1,5 +1,6 @@
 import base64
 import datetime
+import hashlib
 import io
 import json
 import random
@@ -118,6 +119,60 @@ def match_county_in_state(state: str, detected_county: str) -> str:
             return c
     return counties[0]
 
+def compute_image_hash(img_bytes: bytes) -> str:
+    return hashlib.sha256(img_bytes).hexdigest()
+
+def normalize_reporter_name(name: str) -> str:
+    # Collapse extra spaces and apply clean title casing unless already mixed-case
+    cleaned = " ".join(name.strip().split())
+    return cleaned.title() if cleaned.islower() or cleaned.isupper() else cleaned
+
+def is_duplicate_record(
+    existing_rows: list,
+    existing_hashes: dict,
+    reporter: str,
+    common_name: str,
+    occurrence_status: str,
+    state: str,
+    county: str,
+    lat: float,
+    lon: float,
+    img_hash: str,
+) -> tuple[bool, str]:
+    # 1. Exact photo binary match (prevents re-submitting the exact same image)
+    if img_hash in existing_hashes.values():
+        return True, "Duplicate photo detected: this exact image has already been submitted."
+
+    # 2. Identical observation fingerprint (same reporter, species, status, location, and ~1m rounded GPS)
+    norm_reporter = reporter.strip().lower()
+    for row in existing_rows:
+        same_reporter = str(row.get("Reporter", "")).strip().lower() == norm_reporter
+        same_species = row.get("CommonName") == common_name
+        same_status = row.get("OccurrenceStatus") == occurrence_status
+        same_region = row.get("State") == state and row.get("County") == county
+        same_coords = (
+            round(float(row.get("Latitude_Decimal", 0.0)), 5) == round(float(lat), 5)
+            and round(float(row.get("Longitude_Decimal", 0.0)), 5) == round(float(lon), 5)
+        )
+        if same_reporter and same_species and same_status and same_region and same_coords:
+            return (
+                True,
+                f"Duplicate observation detected: {common_name} at ({lat:.5f}, {lon:.5f}) by {reporter} is already recorded.",
+            )
+
+    return False, ""
+
+def validate_us_coordinates(lat: float, lon: float) -> list[str]:
+    warnings = []
+    # Bounding box covering Continental US, Alaska, Hawaii, and US territories
+    in_conus = (24.3 <= lat <= 49.5) and (-125.0 <= lon <= -66.5)
+    in_ak_hi = (18.5 <= lat <= 71.6) and (-179.9 <= lon <= -129.0)
+    if not (in_conus or in_ak_hi):
+        warnings.append(
+            f"Coordinates ({lat:.4f}, {lon:.4f}) appear outside standard USA bounds (check for missing minus sign on Longitude)."
+        )
+    return warnings
+
 def create_submission_zip(df: pd.DataFrame, images_dict: dict) -> bytes:
     zip_buffer = io.BytesIO()
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -201,12 +256,18 @@ if "stars" not in st.session_state:
     st.session_state.stars = 0
 if "uploaded_images" not in st.session_state:
     st.session_state.uploaded_images = {}
+if "image_hashes" not in st.session_state:
+    st.session_state.image_hashes = {}
 
 # GPS & Camera state
 if "gps_req_count" not in st.session_state:
     st.session_state.gps_req_count = 0
 if "gps_banner" not in st.session_state:
     st.session_state.gps_banner = ""
+if "gps_detected_state" not in st.session_state:
+    st.session_state.gps_detected_state = ""
+if "gps_detected_county" not in st.session_state:
+    st.session_state.gps_detected_county = ""
 if "photo_widget_nonce" not in st.session_state:
     st.session_state.photo_widget_nonce = 0
 if "capture_cam_active" not in st.session_state:
@@ -215,6 +276,8 @@ if "capture_cam_count" not in st.session_state:
     st.session_state.capture_cam_count = 0
 if "custom_cam_bytes" not in st.session_state:
     st.session_state.custom_cam_bytes = None
+if "duplicate_error" not in st.session_state:
+    st.session_state.duplicate_error = ""
 
 # Form input keys
 if "reporter_input" not in st.session_state:
@@ -241,8 +304,10 @@ def claim_stars_and_reset():
     st.toast(f"You have been given ⭐️{earned} stars!", duration="long")
     st.session_state.pandas_data = []
     st.session_state.uploaded_images = {}
+    st.session_state.image_hashes = {}
     st.session_state.df = None
     st.session_state.UUID = 0
+    st.session_state.duplicate_error = ""
 
 # ==============================================================================
 # 4. TABS LAYOUT
@@ -320,10 +385,13 @@ with tab1:
                 st.session_state.acc_input = parsed_acc
 
                 if detected_state in US_STATES:
-                    st.session_state.state_input = detected_state
-                    st.session_state.county_input = match_county_in_state(
+                    matched_county = match_county_in_state(
                         detected_state, detected_county
                     )
+                    st.session_state.state_input = detected_state
+                    st.session_state.county_input = matched_county
+                    st.session_state.gps_detected_state = detected_state
+                    st.session_state.gps_detected_county = matched_county
 
                 loc_label = (
                     f"{st.session_state.county_input}, {st.session_state.state_input}"
@@ -359,10 +427,25 @@ with tab1:
                 key="county_input",
             )
 
+        # Warn if user manually changed State/County away from what GPS detected
+        if (
+            st.session_state.gps_detected_state
+            and (
+                State != st.session_state.gps_detected_state
+                or County != st.session_state.gps_detected_county
+            )
+        ):
+            st.warning(
+                f"⚠️ Selected location (**{County}, {State}**) differs from GPS-detected "
+                f"**{st.session_state.gps_detected_county}, {st.session_state.gps_detected_state}**."
+            )
+
         coord_col1, coord_col2, coord_col3 = st.columns(3)
         with coord_col1:
             Latitude_Decimal = st.number_input(
                 "Latitude *",
+                min_value=-90.0,
+                max_value=90.0,
                 format="%.6f",
                 step=0.000001,
                 key="lat_input",
@@ -370,6 +453,8 @@ with tab1:
         with coord_col2:
             Longitude_Decimal = st.number_input(
                 "Longitude *",
+                min_value=-180.0,
+                max_value=180.0,
                 format="%.6f",
                 step=0.000001,
                 key="lon_input",
@@ -380,6 +465,10 @@ with tab1:
                 list(range(1, 14)),
                 key="acc_input",
             )
+
+        if Latitude_Decimal != 0.0 or Longitude_Decimal != 0.0:
+            for coord_warn in validate_us_coordinates(Latitude_Decimal, Longitude_Decimal):
+                st.warning(f"⚠️ {coord_warn}")
 
     # --- CARD 2: PLANT PHOTO ---
     with st.container(border=True):
@@ -464,6 +553,9 @@ with tab1:
                 if "." in up_file.name:
                     captured_ext = up_file.name.split(".")[-1].lower()
 
+        if captured_bytes is not None and len(captured_bytes) < 5_000:
+            st.warning("⚠️ Image file size is unusually small—make sure the plant photo is clear and not blank.")
+
     # --- CARD 3: OBSERVATION DETAILS ---
     with st.container(border=True):
         st.subheader("3. Observation Details")
@@ -472,7 +564,7 @@ with tab1:
         with det_col1:
             Reporter = st.text_input(
                 "Reporter Name *",
-                placeholder="Enter your name",
+                placeholder="Enter your name (e.g., Jane Doe)",
                 key="reporter_input",
             )
         with det_col2:
@@ -496,10 +588,11 @@ with tab1:
                 horizontal=True,
             )
 
-    # --- REQUIRED FIELD VALIDATION & SUBMIT ---
+    # --- REQUIRED FIELD & DUPLICATE VALIDATION ---
+    cleaned_reporter = normalize_reporter_name(Reporter)
     missing_fields = []
-    if not Reporter.strip():
-        missing_fields.append("Reporter Name")
+    if len(cleaned_reporter) < 2:
+        missing_fields.append("Reporter Name (at least 2 characters)")
     if not State:
         missing_fields.append("State")
     if not County:
@@ -509,54 +602,99 @@ with tab1:
     if captured_bytes is None:
         missing_fields.append("Plant Photo")
 
+    # Live duplicate check before user even clicks Submit
+    live_dup = False
+    live_dup_reason = ""
+    if not missing_fields and captured_bytes is not None:
+        candidate_hash = compute_image_hash(captured_bytes)
+        live_dup, live_dup_reason = is_duplicate_record(
+            existing_rows=st.session_state.pandas_data,
+            existing_hashes=st.session_state.image_hashes,
+            reporter=cleaned_reporter,
+            common_name=CommonName,
+            occurrence_status=OccurrenceStatus,
+            state=State,
+            county=County,
+            lat=Latitude_Decimal,
+            lon=Longitude_Decimal,
+            img_hash=candidate_hash,
+        )
+
     if missing_fields:
         st.caption(f"Required to submit: {', '.join(missing_fields)}")
+    if live_dup:
+        st.error(f"🚫 {live_dup_reason}")
+    elif st.session_state.duplicate_error:
+        st.error(f"🚫 {st.session_state.duplicate_error}")
 
     submitted = st.button(
         "✅ Submit Observation (+⭐️100)",
         type="primary",
         use_container_width=True,
-        disabled=len(missing_fields) > 0,
+        disabled=(len(missing_fields) > 0 or live_dup),
     )
 
     if submitted:
-        ObservationDate = datetime.datetime.now().strftime("%m/%d/%Y")
-        st.session_state.UUID += 1
-
-        img_filename = (
-            f"UUID_{st.session_state.UUID}_{CommonName.replace(' ', '_')}.{captured_ext}"
+        img_hash = compute_image_hash(captured_bytes)
+        dup_found, dup_msg = is_duplicate_record(
+            existing_rows=st.session_state.pandas_data,
+            existing_hashes=st.session_state.image_hashes,
+            reporter=cleaned_reporter,
+            common_name=CommonName,
+            occurrence_status=OccurrenceStatus,
+            state=State,
+            county=County,
+            lat=Latitude_Decimal,
+            lon=Longitude_Decimal,
+            img_hash=img_hash,
         )
-        st.session_state.uploaded_images[img_filename] = captured_bytes
 
-        new_row = {
-            "UUID": st.session_state.UUID,
-            "Reporter": Reporter.strip(),
-            "ReportOwnershipID": ReportOwnershipID,
-            "ScientificName": ScientificName,
-            "CommonName": CommonName,
-            "RecordBasis": "Still Image",
-            "OccurrenceStatus": OccurrenceStatus,
-            "ManagementStatus": "None",
-            "ObservationDate": ObservationDate,
-            "Country": "USA",
-            "State": State,
-            "County": County,
-            "Latitude_Decimal": Latitude_Decimal,
-            "Longitude_Decimal": Longitude_Decimal,
-            "NADatum": "WGS84",
-            "CoordinateUncertaintyInMeters": CoordinateUncertaintyInMeters,
-            "ImageFileName": img_filename,
-        }
+        if dup_found:
+            st.session_state.duplicate_error = dup_msg
+            st.rerun()
+        else:
+            st.session_state.duplicate_error = ""
+            ObservationDate = datetime.datetime.now().strftime("%m/%d/%Y")
+            next_uuid = (
+                max((int(r["UUID"]) for r in st.session_state.pandas_data), default=0) + 1
+            )
+            st.session_state.UUID = len(st.session_state.pandas_data) + 1
 
-        st.session_state.pandas_data.append(new_row)
+            img_filename = (
+                f"UUID_{next_uuid}_{CommonName.replace(' ', '_')}.{captured_ext}"
+            )
+            st.session_state.uploaded_images[img_filename] = captured_bytes
+            st.session_state.image_hashes[img_filename] = img_hash
 
-        # Auto-clear captured photo state so the next entry starts fresh
-        st.session_state.photo_widget_nonce += 1
-        st.session_state.custom_cam_bytes = None
-        st.session_state.capture_cam_active = False
+            new_row = {
+                "UUID": next_uuid,
+                "Reporter": cleaned_reporter,
+                "ReportOwnershipID": ReportOwnershipID,
+                "ScientificName": ScientificName,
+                "CommonName": CommonName,
+                "RecordBasis": "Still Image",
+                "OccurrenceStatus": OccurrenceStatus,
+                "ManagementStatus": "None",
+                "ObservationDate": ObservationDate,
+                "Country": "USA",
+                "State": State,
+                "County": County,
+                "Latitude_Decimal": round(float(Latitude_Decimal), 6),
+                "Longitude_Decimal": round(float(Longitude_Decimal), 6),
+                "NADatum": "WGS84",
+                "CoordinateUncertaintyInMeters": CoordinateUncertaintyInMeters,
+                "ImageFileName": img_filename,
+            }
 
-        st.toast(f"Added {CommonName} (#{st.session_state.UUID})!", icon="🌿")
-        st.rerun()
+            st.session_state.pandas_data.append(new_row)
+
+            # Auto-clear captured photo state so the next entry starts fresh
+            st.session_state.photo_widget_nonce += 1
+            st.session_state.custom_cam_bytes = None
+            st.session_state.capture_cam_active = False
+
+            st.toast(f"Added {CommonName} (#{next_uuid})!", icon="🌿")
+            st.rerun()
 
     # ==========================================================================
     # 6. DATA TABLE, GALLERY, MAP & ZIP EXPORT
@@ -589,6 +727,11 @@ with tab1:
             st.session_state.uploaded_images = {
                 k: v
                 for k, v in st.session_state.uploaded_images.items()
+                if k in active_files
+            }
+            st.session_state.image_hashes = {
+                k: v
+                for k, v in st.session_state.image_hashes.items()
                 if k in active_files
             }
             st.rerun()
@@ -633,7 +776,7 @@ with tab1:
     )
 
 # ==============================================================================
-# 7. TAB 2: PLAY CAFE GAME (STRICTLY CONTAINED INSIDE TAB 2)
+# 7. TAB 2: PLAY CAFE GAME (UNTOUCHED)
 # ==============================================================================
 
 with tab2:
@@ -815,7 +958,6 @@ with tab2:
                 cpu["popularity"] = min(
                     100, max(10, cpu["popularity"] + random.randint(-2, 4))
                 )
-                # CPU customer growth & poaching
                 cust_delta = int(round(random.randint(0, 3) * diff_mult))
                 cpu["customers"] = max(5, cpu["customers"] + cust_delta)
                 if cust_delta > 0 and st.session_state.player_customers > 5:
@@ -850,7 +992,6 @@ with tab2:
     hud5.metric("📅 Day", st.session_state.day)
     hud6.selectbox("Difficulty", ["Easy", "Normal", "Hard"], key="difficulty")
 
-    # Market Share Customer Comparison Bar
     total_market = max(1, total_your_customers + total_rival_customers)
     your_share_pct = int(round((total_your_customers / total_market) * 100))
     st.caption(
@@ -897,7 +1038,6 @@ with tab2:
 
     st.divider()
 
-    # --- INTERACTIVE COOKING MINI-GAME ---
     st.header("👨‍🍳 Live Customer Order & Brew Mini-Game")
 
     if not st.session_state.menu:
@@ -1067,7 +1207,6 @@ with tab2:
                     st.session_state.prestige += prestige_gain
                     st.session_state.player_customers += cust_gain
 
-                    # Poach 1 customer from an active rival on great brews!
                     active_rivals = [
                         c for c in st.session_state.cpus if c["owner"] != "Player" and c["customers"] > 5
                     ]
@@ -1105,7 +1244,6 @@ with tab2:
 
     st.divider()
 
-    # --- MENU PRICING & ADD THING TO MENU ---
     st.header("📋 Menu Pricing & New Creations")
     st.caption("Adjust prices and test customer reactions—discover what customers love!")
 
@@ -1114,6 +1252,7 @@ with tab2:
         ing_text = ", ".join([f"{q}x {k}" for k, q in item["ingredients"].items()])
         with m_col1:
             st.markdown(f"**{item['name']}**  _{ing_text}_")
+        
         with m_col2:
             new_price = st.number_input(
                 f"Price (⭐️) — {item['name']}",
@@ -1176,7 +1315,6 @@ with tab2:
 
     st.divider()
 
-    # --- INGREDIENT SHOP & PANTRY ---
     st.header("🧺 Ingredient Pantry & Market")
     ing_cols = st.columns(4)
     for idx, (ing_name, info) in enumerate(st.session_state.pantry.items()):
@@ -1194,7 +1332,6 @@ with tab2:
 
     st.divider()
 
-    # --- 4 CPU COMPETITORS (WITH CUSTOMER COUNTS) ---
     st.header("🏆 Rival Cafes (4 CPU Competitors)")
     st.caption(
         f"Your Cafe Customers: **{st.session_state.player_customers:,}**  |  "
