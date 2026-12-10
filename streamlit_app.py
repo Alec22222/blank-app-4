@@ -245,197 +245,6 @@ def claim_stars_and_reset():
     st.session_state.UUID = 0
 
 # ==============================================================================
-# 3B. TAB 2 CAFE TYCOON & COOKING MINI-GAME STATE & HELPERS
-# ==============================================================================
-
-DEFAULT_INGREDIENTS = {
-    "Coffee Beans": {"cost": 3, "stock": 12, "emoji": "🫘"},
-    "Matcha Powder": {"cost": 5, "stock": 8, "emoji": "🍵"},
-    "Wild Honey": {"cost": 4, "stock": 10, "emoji": "🍯"},
-    "Lavender Buds": {"cost": 4, "stock": 8, "emoji": "🪻"},
-    "Oat Milk": {"cost": 2, "stock": 12, "emoji": "🥛"},
-    "Berry Syrup": {"cost": 3, "stock": 8, "emoji": "🫐"},
-    "Mint Leaves": {"cost": 2, "stock": 10, "emoji": "🌿"},
-    "Cinnamon": {"cost": 2, "stock": 10, "emoji": "🪵"},
-}
-
-DEFAULT_MENU = [
-    {
-        "name": "Forest Espresso",
-        "ingredients": {"Coffee Beans": 1},
-        "price": 20,
-        "hidden_sweet_spot": 18,
-    },
-    {
-        "name": "Honey Matcha Latte",
-        "ingredients": {"Matcha Powder": 1, "Wild Honey": 1, "Oat Milk": 1},
-        "price": 20,
-        "hidden_sweet_spot": 26,
-    },
-    {
-        "name": "Lavender Mist Tea",
-        "ingredients": {"Lavender Buds": 1, "Wild Honey": 1},
-        "price": 20,
-        "hidden_sweet_spot": 22,
-    },
-]
-
-DEFAULT_CPUS = [
-    {"name": "Bean & Sprout Co.", "stars": 1800, "prestige": 12, "popularity": 55, "owner": "CPU"},
-    {"name": "Velvet Roast", "stars": 2200, "prestige": 18, "popularity": 65, "owner": "CPU"},
-    {"name": "Flora Brews", "stars": 1500, "prestige": 10, "popularity": 48, "owner": "CPU"},
-    {"name": "Apex Coffee Lab", "stars": 2600, "prestige": 24, "popularity": 72, "owner": "CPU"},
-]
-
-CUSTOMER_NAMES = [
-    ("🦊 Pip the Botanist", "Loves earthy & floral flavors!"),
-    ("🦉 Prof. Hoot", "Appreciates bold, cozy brews."),
-    ("🐿️ Hazel the Hiker", "Always hungry after a long trail walk!"),
-    ("🦔 Bramble", "Looking for a sweet treat today."),
-    ("🦌 Fern", "Enjoys smooth, comforting drinks."),
-    ("🐝 Clover", "Has a big sweet tooth!"),
-]
-
-BREW_STYLES = {
-    "❄️ Iced Shake": {"mult": 1.05, "desc": "Crisp & refreshing chill"},
-    "🔥 Cozy Steamed": {"mult": 1.15, "desc": "Warm, rich & aromatic"},
-    "✨ Artisan Froth": {"mult": 1.25, "desc": "Velvety micro-foam finish"},
-}
-
-if "prestige" not in st.session_state:
-    st.session_state.prestige = 10
-if "stage" not in st.session_state:
-    st.session_state.stage = 1
-if "day" not in st.session_state:
-    st.session_state.day = 1
-if "streak" not in st.session_state:
-    st.session_state.streak = 0
-if "pantry" not in st.session_state:
-    st.session_state.pantry = {k: dict(v) for k, v in DEFAULT_INGREDIENTS.items()}
-if "menu" not in st.session_state:
-    st.session_state.menu = [
-        {
-            "name": m["name"],
-            "ingredients": dict(m["ingredients"]),
-            "price": m["price"],
-            "hidden_sweet_spot": m["hidden_sweet_spot"],
-        }
-        for m in DEFAULT_MENU
-    ]
-if "cpus" not in st.session_state:
-    st.session_state.cpus = [dict(c) for c in DEFAULT_CPUS]
-if "last_order_feedback" not in st.session_state:
-    st.session_state.last_order_feedback = ""
-if "difficulty" not in st.session_state:
-    st.session_state.difficulty = "Normal"
-if "current_customer" not in st.session_state:
-    st.session_state.current_customer = None
-if "mixing_bowl" not in st.session_state:
-    st.session_state.mixing_bowl = []
-if "brew_heat" not in st.session_state:
-    st.session_state.brew_heat = 50
-if "brew_style" not in st.session_state:
-    st.session_state.brew_style = "🔥 Cozy Steamed"
-
-
-def spawn_customer():
-    if not st.session_state.menu:
-        return None
-    cust_name, cust_bio = random.choice(CUSTOMER_NAMES)
-    wanted_item = random.choice(st.session_state.menu)
-    target_temp = random.choice([25, 45, 65, 80, 90])
-    target_style = random.choice(list(BREW_STYLES.keys()))
-    return {
-        "customer": cust_name,
-        "bio": cust_bio,
-        "item_name": wanted_item["name"],
-        "recipe": dict(wanted_item["ingredients"]),
-        "price": wanted_item["price"],
-        "hidden_sweet_spot": wanted_item["hidden_sweet_spot"],
-        "target_temp": target_temp,
-        "target_style": target_style,
-    }
-
-
-def compute_hidden_sweet_spot(ingredients_dict):
-    base_value = 15
-    total_ing_cost = sum(
-        st.session_state.pantry.get(ing, {"cost": 3})["cost"] * qty
-        for ing, qty in ingredients_dict.items()
-    )
-    return max(8, base_value + total_ing_cost + random.randint(-2, 3))
-
-
-def get_reaction_message(price, sweet_spot, cook_quality):
-    diff = price - sweet_spot
-    if cook_quality == "Disaster":
-        return "💥 Oops! Wrong ingredients or burnt brew—the customer couldn't drink it!"
-    if abs(diff) <= 2 and cook_quality == "Masterpiece":
-        return "🌟 MASTERPIECE & BIG HIT! People loved this drink and this price!"
-    elif abs(diff) <= 2:
-        return "🔥 Big hit! People loved this price!"
-    elif diff < -5:
-        return "⚡ Sold out fast — customers thought it was a steal!"
-    elif diff < -2:
-        return "😊 Great value! Customers were very happy with the price."
-    elif diff <= 5:
-        return "🤔 A bit pricey, though they enjoyed the drink!"
-    else:
-        return "😬 Too expensive! Customers hesitated at that price."
-
-
-def calculate_order_probability(price, sweet_spot, cook_bonus):
-    diff = price - sweet_spot
-    if diff <= -4:
-        base_prob = 0.95
-    elif abs(diff) <= 2:
-        base_prob = 0.90
-    elif diff <= 5:
-        base_prob = 0.60
-    elif diff <= 9:
-        base_prob = 0.30
-    else:
-        base_prob = 0.10
-    return min(0.99, max(0.05, base_prob + cook_bonus))
-
-
-def start_new_cafe():
-    st.session_state.stage = 1
-    st.session_state.day = 1
-    st.session_state.streak = 0
-    st.session_state.mixing_bowl = []
-    st.session_state.current_customer = spawn_customer()
-    st.session_state.last_order_feedback = (
-        "🏪 Opened a brand-new cafe! Stage 1, Day 1 — all Stars, Prestige, Pantry, and Menu carried over."
-    )
-    for cpu in st.session_state.cpus:
-        cpu["owner"] = "CPU"
-
-
-def calculate_cpu_buyout_price(cpu):
-    base = 2000
-    perf_bonus = int(cpu["stars"] * 0.25 + cpu["prestige"] * 30 + cpu["popularity"] * 10)
-    return base + perf_bonus
-
-
-def simulate_cpu_day():
-    diff_mult = {"Easy": 0.75, "Normal": 1.0, "Hard": 1.35}[st.session_state.difficulty]
-    for cpu in st.session_state.cpus:
-        if cpu["owner"] == "Player":
-            dividend = int(cpu["prestige"] * 4 + cpu["popularity"] * 1.5)
-            st.session_state.stars += dividend
-        else:
-            earned = int(random.randint(60, 140) * diff_mult * (1 + cpu["popularity"] / 100))
-            cpu["stars"] += earned
-            if random.random() < 0.45 * diff_mult:
-                cpu["prestige"] += 1
-            cpu["popularity"] = min(100, max(10, cpu["popularity"] + random.randint(-2, 4)))
-
-
-if st.session_state.current_customer is None and st.session_state.menu:
-    st.session_state.current_customer = spawn_customer()
-
-# ==============================================================================
 # 4. TABS LAYOUT
 # ==============================================================================
 
@@ -492,7 +301,6 @@ with tab1:
             st.session_state.gps_req_count += 1
 
         if st.session_state.gps_req_count > 0:
-            
             loc = get_geolocation(
                 component_key=f"cafe_gps_{st.session_state.gps_req_count}"
             )
@@ -825,21 +633,231 @@ with tab1:
     )
 
 # ==============================================================================
-# 7. TAB 2: PLAY CAFE GAME (COOKING MINI-GAME, MENU CREATOR & 4 CPU RIVALS)
+# 7. TAB 2: PLAY CAFE GAME (STRICTLY CONTAINED INSIDE TAB 2)
 # ==============================================================================
 
 with tab2:
+    # Initialize Tab 2 state strictly inside tab2
+    if "prestige" not in st.session_state:
+        st.session_state.prestige = 10
+    if "stage" not in st.session_state:
+        st.session_state.stage = 1
+    if "day" not in st.session_state:
+        st.session_state.day = 1
+    if "streak" not in st.session_state:
+        st.session_state.streak = 0
+    if "player_customers" not in st.session_state:
+        st.session_state.player_customers = 18
+    if "pantry" not in st.session_state:
+        st.session_state.pantry = {
+            "Coffee Beans": {"cost": 3, "stock": 12, "emoji": "🫘"},
+            "Matcha Powder": {"cost": 5, "stock": 8, "emoji": "🍵"},
+            "Wild Honey": {"cost": 4, "stock": 10, "emoji": "🍯"},
+            "Lavender Buds": {"cost": 4, "stock": 8, "emoji": "🪻"},
+            "Oat Milk": {"cost": 2, "stock": 12, "emoji": "🥛"},
+            "Berry Syrup": {"cost": 3, "stock": 8, "emoji": "🫐"},
+            "Mint Leaves": {"cost": 2, "stock": 10, "emoji": "🌿"},
+            "Cinnamon": {"cost": 2, "stock": 10, "emoji": "🪵"},
+        }
+    if "menu" not in st.session_state:
+        st.session_state.menu = [
+            {
+                "name": "Forest Espresso",
+                "ingredients": {"Coffee Beans": 1},
+                "price": 20,
+                "hidden_sweet_spot": 18,
+            },
+            {
+                "name": "Honey Matcha Latte",
+                "ingredients": {"Matcha Powder": 1, "Wild Honey": 1, "Oat Milk": 1},
+                "price": 20,
+                "hidden_sweet_spot": 26,
+            },
+            {
+                "name": "Lavender Mist Tea",
+                "ingredients": {"Lavender Buds": 1, "Wild Honey": 1},
+                "price": 20,
+                "hidden_sweet_spot": 22,
+            },
+        ]
+    if "cpus" not in st.session_state:
+        st.session_state.cpus = [
+            {"name": "Bean & Sprout Co.", "stars": 1800, "prestige": 12, "popularity": 55, "customers": 22, "owner": "CPU"},
+            {"name": "Velvet Roast", "stars": 2200, "prestige": 18, "popularity": 65, "customers": 28, "owner": "CPU"},
+            {"name": "Flora Brews", "stars": 1500, "prestige": 10, "popularity": 48, "customers": 16, "owner": "CPU"},
+            {"name": "Apex Coffee Lab", "stars": 2600, "prestige": 24, "popularity": 72, "customers": 34, "owner": "CPU"},
+        ]
+    for cpu in st.session_state.cpus:
+        if "customers" not in cpu:
+            cpu["customers"] = max(8, int(cpu["popularity"] * 0.4 + cpu["prestige"] * 0.5))
+
+    if "last_order_feedback" not in st.session_state:
+        st.session_state.last_order_feedback = ""
+    if "difficulty" not in st.session_state:
+        st.session_state.difficulty = "Normal"
+    if "current_customer" not in st.session_state:
+        st.session_state.current_customer = None
+    if "mixing_bowl" not in st.session_state:
+        st.session_state.mixing_bowl = []
+    if "brew_heat" not in st.session_state:
+        st.session_state.brew_heat = 50
+    if "brew_style" not in st.session_state:
+        st.session_state.brew_style = "🔥 Cozy Steamed"
+
+    CUSTOMER_NAMES = [
+        ("🦊 Pip the Botanist", "Loves earthy & floral flavors!"),
+        ("🦉 Prof. Hoot", "Appreciates bold, cozy brews."),
+        ("🐿️ Hazel the Hiker", "Always hungry after a long trail walk!"),
+        ("🦔 Bramble", "Looking for a sweet treat today."),
+        ("🦌 Fern", "Enjoys smooth, comforting drinks."),
+        ("🐝 Clover", "Has a big sweet tooth!"),
+    ]
+
+    BREW_STYLES = {
+        "❄️ Iced Shake": {"mult": 1.05, "desc": "Crisp & refreshing chill"},
+        "🔥 Cozy Steamed": {"mult": 1.15, "desc": "Warm, rich & aromatic"},
+        "✨ Artisan Froth": {"mult": 1.25, "desc": "Velvety micro-foam finish"},
+    }
+
+    def spawn_customer():
+        if not st.session_state.menu:
+            return None
+        cust_name, cust_bio = random.choice(CUSTOMER_NAMES)
+        wanted_item = random.choice(st.session_state.menu)
+        target_temp = random.choice([25, 45, 65, 80, 90])
+        target_style = random.choice(list(BREW_STYLES.keys()))
+        return {
+            "customer": cust_name,
+            "bio": cust_bio,
+            "item_name": wanted_item["name"],
+            "recipe": dict(wanted_item["ingredients"]),
+            "price": wanted_item["price"],
+            "hidden_sweet_spot": wanted_item["hidden_sweet_spot"],
+            "target_temp": target_temp,
+            "target_style": target_style,
+        }
+
+    def compute_hidden_sweet_spot(ingredients_dict):
+        base_value = 15
+        total_ing_cost = sum(
+            st.session_state.pantry.get(ing, {"cost": 3})["cost"] * qty
+            for ing, qty in ingredients_dict.items()
+        )
+        return max(8, base_value + total_ing_cost + random.randint(-2, 3))
+
+    def get_reaction_message(price, sweet_spot, cook_quality):
+        diff = price - sweet_spot
+        if cook_quality == "Disaster":
+            return "💥 Oops! Wrong ingredients or burnt brew—the customer couldn't drink it!"
+        if abs(diff) <= 2 and cook_quality == "Masterpiece":
+            return "🌟 MASTERPIECE & BIG HIT! People loved this drink and this price!"
+        elif abs(diff) <= 2:
+            return "🔥 Big hit! People loved this price!"
+        elif diff < -5:
+            return "⚡ Sold out fast — customers thought it was a steal!"
+        elif diff < -2:
+            return "😊 Great value! Customers were very happy with the price."
+        elif diff <= 5:
+            return "🤔 A bit pricey, though they enjoyed the drink!"
+        else:
+            return "😬 Too expensive! Customers hesitated at that price."
+
+    def calculate_order_probability(price, sweet_spot, cook_bonus):
+        diff = price - sweet_spot
+        if diff <= -4:
+            base_prob = 0.95
+        elif abs(diff) <= 2:
+            base_prob = 0.90
+        elif diff <= 5:
+            base_prob = 0.60
+        elif diff <= 9:
+            base_prob = 0.30
+        else:
+            base_prob = 0.10
+        return min(0.99, max(0.05, base_prob + cook_bonus))
+
+    def start_new_cafe():
+        st.session_state.stage = 1
+        st.session_state.day = 1
+        st.session_state.streak = 0
+        st.session_state.mixing_bowl = []
+        st.session_state.current_customer = spawn_customer()
+        st.session_state.last_order_feedback = (
+            "🏪 Opened a brand-new cafe! Stage 1, Day 1 — all Stars, Prestige, Pantry, and Menu carried over."
+        )
+        for cpu in st.session_state.cpus:
+            cpu["owner"] = "CPU"
+
+    def calculate_cpu_buyout_price(cpu):
+        base = 2000
+        perf_bonus = int(
+            cpu["stars"] * 0.25 + cpu["prestige"] * 30 + cpu["popularity"] * 10
+        )
+        return base + perf_bonus
+
+    def simulate_cpu_day():
+        diff_mult = {"Easy": 0.75, "Normal": 1.0, "Hard": 1.35}[
+            st.session_state.difficulty
+        ]
+        for cpu in st.session_state.cpus:
+            if cpu["owner"] == "Player":
+                dividend = int(cpu["prestige"] * 4 + cpu["customers"] * 2)
+                st.session_state.stars += dividend
+            else:
+                earned = int(
+                    random.randint(60, 140)
+                    * diff_mult
+                    * (1 + cpu["popularity"] / 100)
+                )
+                cpu["stars"] += earned
+                if random.random() < 0.45 * diff_mult:
+                    cpu["prestige"] += 1
+                cpu["popularity"] = min(
+                    100, max(10, cpu["popularity"] + random.randint(-2, 4))
+                )
+                # CPU customer growth & poaching
+                cust_delta = int(round(random.randint(0, 3) * diff_mult))
+                cpu["customers"] = max(5, cpu["customers"] + cust_delta)
+                if cust_delta > 0 and st.session_state.player_customers > 5:
+                    stolen = min(1, cust_delta)
+                    st.session_state.player_customers = max(
+                        5, st.session_state.player_customers - stolen
+                    )
+
+    if st.session_state.current_customer is None and st.session_state.menu:
+        st.session_state.current_customer = spawn_customer()
+
+    owned_cpus = [c for c in st.session_state.cpus if c["owner"] == "Player"]
+    rival_cpus = [c for c in st.session_state.cpus if c["owner"] != "Player"]
+    total_your_customers = st.session_state.player_customers + sum(
+        c["customers"] for c in owned_cpus
+    )
+    total_rival_customers = sum(c["customers"] for c in rival_cpus)
+
     st.title("🕹 Cafe Game")
 
     hud1, hud2, hud3 = st.columns(3)
     hud1.metric("Available Stars", f"⭐️ {st.session_state.stars:,}")
     hud2.metric("🏆 Prestige", st.session_state.prestige)
-    hud3.metric("🔥 Brew Streak", f"{st.session_state.streak}x")
+    hud3.metric(
+        "👥 Your Customers",
+        f"{total_your_customers:,}",
+        delta=f"vs {total_rival_customers:,} rival customers",
+    )
 
     hud4, hud5, hud6 = st.columns([1, 1, 1.3])
     hud4.metric("🏪 Cafe Stage", f"Stage {st.session_state.stage}")
     hud5.metric("📅 Day", st.session_state.day)
     hud6.selectbox("Difficulty", ["Easy", "Normal", "Hard"], key="difficulty")
+
+    # Market Share Customer Comparison Bar
+    total_market = max(1, total_your_customers + total_rival_customers)
+    your_share_pct = int(round((total_your_customers / total_market) * 100))
+    st.caption(
+        f"📊 **Neighborhood Customer Share:** You have **{total_your_customers:,} customers ({your_share_pct}%)**  |  "
+        f"Active Rivals have **{total_rival_customers:,} customers ({100 - your_share_pct}%)**"
+    )
+    st.progress(min(1.0, max(0.0, total_your_customers / total_market)))
 
     st.subheader("Cafe State")
     if st.session_state.stars < 500:
@@ -864,8 +882,9 @@ with tab2:
             st.session_state.stars -= upgrade_cost
             st.session_state.stage += 1
             st.session_state.prestige += 5
+            st.session_state.player_customers += 6
             st.session_state.last_order_feedback = (
-                f"🎉 Upgraded to **Stage {st.session_state.stage}** (+5 🏆 Prestige)!"
+                f"🎉 Upgraded to **Stage {st.session_state.stage}** (+5 🏆 Prestige & +6 👥 Customers)!"
             )
             st.rerun()
     with act_col2:
@@ -915,8 +934,11 @@ with tab2:
                 f"**Target Brew Heat:** `{ticket['target_temp']}°`  |  **Prep Finish:** `{ticket['target_style']}`"
             )
 
-            if st.button("⏭️ Next Customer (-1 🏆)", use_container_width=True):
+            if st.button("⏭️ Next Customer (-1 🏆, -1 👥)", use_container_width=True):
                 st.session_state.prestige = max(0, st.session_state.prestige - 1)
+                st.session_state.player_customers = max(
+                    1, st.session_state.player_customers - 1
+                )
                 st.session_state.streak = 0
                 st.session_state.mixing_bowl = []
                 st.session_state.current_customer = spawn_customer()
@@ -949,7 +971,9 @@ with tab2:
                 )
                 st.success(f"**In Your Pitcher:** {bowl_icons}")
             else:
-                st.warning("**In Your Pitcher:** _(Empty — tap ingredients above to build the drink!)_")
+                st.warning(
+                    "**In Your Pitcher:** _(Empty — tap ingredients above to build the drink!)_"
+                )
 
             bowl_act1, bowl_act2 = st.columns(2)
             with bowl_act1:
@@ -1036,19 +1060,39 @@ with tab2:
                     total_earned = price + tip_stars
                     st.session_state.stars += total_earned
                     prestige_gain = 3 if cook_quality == "Masterpiece" else 1
+                    cust_gain = 2 if cook_quality == "Masterpiece" else 1
                     if abs(price - sweet_spot) <= 2:
                         prestige_gain += 1
+                        cust_gain += 1
                     st.session_state.prestige += prestige_gain
+                    st.session_state.player_customers += cust_gain
+
+                    # Poach 1 customer from an active rival on great brews!
+                    active_rivals = [
+                        c for c in st.session_state.cpus if c["owner"] != "Player" and c["customers"] > 5
+                    ]
+                    if active_rivals and cook_quality in ("Masterpiece", "Great"):
+                        target_rival = random.choice(active_rivals)
+                        target_rival["customers"] -= 1
 
                     st.session_state.last_order_feedback = (
                         f"✅ **{cook_quality}!** Served **{ticket['item_name']}** to {ticket['customer']} "
-                        f"for **{price} ⭐️ + {tip_stars} ⭐️ tip** (Streak {st.session_state.streak}x)! — {reaction}"
+                        f"for **{price} ⭐️ + {tip_stars} ⭐️ tip** (+{cust_gain} 👥 Customers, Streak {st.session_state.streak}x)! — {reaction}"
                     )
                 else:
                     st.session_state.streak = 0
                     st.session_state.prestige = max(0, st.session_state.prestige - 1)
+                    st.session_state.player_customers = max(
+                        1, st.session_state.player_customers - 1
+                    )
+                    active_rivals = [
+                        c for c in st.session_state.cpus if c["owner"] != "Player"
+                    ]
+                    if active_rivals:
+                        random.choice(active_rivals)["customers"] += 1
+
                     st.session_state.last_order_feedback = (
-                        f"❌ {ticket['customer']} passed on **{ticket['item_name']}** ({price} ⭐️) — {reaction}"
+                        f"❌ {ticket['customer']} passed on **{ticket['item_name']}** ({price} ⭐️, -1 👥 Customer) — {reaction}"
                     )
 
                 st.session_state.mixing_bowl = []
@@ -1070,7 +1114,6 @@ with tab2:
         ing_text = ", ".join([f"{q}x {k}" for k, q in item["ingredients"].items()])
         with m_col1:
             st.markdown(f"**{item['name']}**  _{ing_text}_")
-        
         with m_col2:
             new_price = st.number_input(
                 f"Price (⭐️) — {item['name']}",
@@ -1151,27 +1194,41 @@ with tab2:
 
     st.divider()
 
-    # --- 4 CPU COMPETITORS ---
+    # --- 4 CPU COMPETITORS (WITH CUSTOMER COUNTS) ---
     st.header("🏆 Rival Cafes (4 CPU Competitors)")
+    st.caption(
+        f"Your Cafe Customers: **{st.session_state.player_customers:,}**  |  "
+        f"Total With Acquired Cafes: **{total_your_customers:,}**  |  "
+        f"Rival Cafes Combined: **{total_rival_customers:,}**"
+    )
     cpu_cols = st.columns(2)
     for idx, cpu in enumerate(st.session_state.cpus):
         with cpu_cols[idx % 2]:
             with st.container(border=True):
                 st.markdown(f"**{cpu['name']}**")
                 st.write(
-                    f"⭐️ Stars: **{cpu['stars']:,}**  |  🏆 Prestige: **{cpu['prestige']}**  |  📈 Pop: **{cpu['popularity']}%**"
+                    f"👥 Customers: **{cpu['customers']:,}**  |  "
+                    f"⭐️ Stars: **{cpu['stars']:,}**  |  "
+                    f"🏆 Prestige: **{cpu['prestige']}**"
                 )
+                st.caption(f"📈 Popularity: {cpu['popularity']}%")
                 if cpu["owner"] == "Player":
-                    st.success("✅ Owned by You")
+                    st.success(
+                        f"✅ Owned by You (+{cpu['customers']:,} 👥 Customers & daily ⭐️ dividends)"
+                    )
                 else:
                     buyout_cost = calculate_cpu_buyout_price(cpu)
-                    if st.button(f"Buy Rival ({buyout_cost:,} ⭐️)", key=f"buy_cpu_{idx}", use_container_width=True):
+                    if st.button(
+                        f"Buy Rival ({buyout_cost:,} ⭐️)",
+                        key=f"buy_cpu_{idx}",
+                        use_container_width=True,
+                    ):
                         if st.session_state.stars >= buyout_cost:
                             st.session_state.stars -= buyout_cost
                             st.session_state.cpus[idx]["owner"] = "Player"
                             st.session_state.prestige += 10
                             st.session_state.last_order_feedback = (
-                                f"🏢 Acquired **{cpu['name']}**! (+10 🏆 Prestige & daily Star dividends)"
+                                f"🏢 Acquired **{cpu['name']}**! (+{cpu['customers']:,} 👥 Customers & +10 🏆 Prestige)"
                             )
                             st.rerun()
                         else:
