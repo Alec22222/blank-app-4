@@ -3,6 +3,7 @@ import datetime
 import hashlib
 import io
 import json
+import math
 import random
 import urllib.request
 import zipfile
@@ -70,6 +71,8 @@ OWNERSHIP_OPTIONS = [
     "General Public",
 ]
 
+GEOFENCE_RADIUS_METERS = 10.0
+
 # ==============================================================================
 # 2. HELPER FUNCTIONS
 # ==============================================================================
@@ -119,11 +122,49 @@ def match_county_in_state(state: str, detected_county: str) -> str:
             return c
     return counties[0]
 
+def haversine_distance_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    earth_radius_m = 6_371_000.0
+    phi1 = math.radians(lat1)
+    phi2 = math.radians(lat2)
+    d_phi = math.radians(lat2 - lat1)
+    d_lambda = math.radians(lon2 - lon1)
+
+    a = (
+        math.sin(d_phi / 2.0) ** 2
+        + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2.0) ** 2
+    )
+    c = 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
+    return earth_radius_m * c
+
+def check_same_species_geofence(
+    existing_rows: list,
+    common_name: str,
+    lat: float,
+    lon: float,
+    radius_m: float = GEOFENCE_RADIUS_METERS,
+) -> tuple[bool, str]:
+    if lat == 0.0 and lon == 0.0:
+        return False, ""
+    for row in existing_rows:
+        if row.get("CommonName") == common_name:
+            existing_lat = float(row.get("Latitude_Decimal", 0.0))
+            existing_lon = float(row.get("Longitude_Decimal", 0.0))
+            dist_m = haversine_distance_meters(lat, lon, existing_lat, existing_lon)
+            if dist_m <= radius_m:
+                existing_uuid = row.get("UUID", "?")
+                return (
+                    True,
+                    f"Geofence Alert ({int(radius_m)}m radius): Another **{common_name}** "
+                    f"(Record #{existing_uuid}) is already logged **{dist_m:.1f}m** away at "
+                    f"({existing_lat:.6f}, {existing_lon:.6f}). Move at least {radius_m - dist_m:.1f}m farther "
+                    f"or select a different plant species.",
+                )
+    return False, ""
+
 def compute_image_hash(img_bytes: bytes) -> str:
     return hashlib.sha256(img_bytes).hexdigest()
 
 def normalize_reporter_name(name: str) -> str:
-    # Collapse extra spaces and apply clean title casing unless already mixed-case
     cleaned = " ".join(name.strip().split())
     return cleaned.title() if cleaned.islower() or cleaned.isupper() else cleaned
 
@@ -139,11 +180,22 @@ def is_duplicate_record(
     lon: float,
     img_hash: str,
 ) -> tuple[bool, str]:
-    # 1. Exact photo binary match (prevents re-submitting the exact same image)
+    # 1. Exact photo binary match
     if img_hash in existing_hashes.values():
         return True, "Duplicate photo detected: this exact image has already been submitted."
 
-    # 2. Identical observation fingerprint (same reporter, species, status, location, and ~1m rounded GPS)
+    # 2. 10-meter same-species geofence check
+    geofence_blocked, geofence_msg = check_same_species_geofence(
+        existing_rows=existing_rows,
+        common_name=common_name,
+        lat=lat,
+        lon=lon,
+        radius_m=GEOFENCE_RADIUS_METERS,
+    )
+    if geofence_blocked:
+        return True, geofence_msg
+
+    # 3. Identical observation fingerprint
     norm_reporter = reporter.strip().lower()
     for row in existing_rows:
         same_reporter = str(row.get("Reporter", "")).strip().lower() == norm_reporter
@@ -164,7 +216,6 @@ def is_duplicate_record(
 
 def validate_us_coordinates(lat: float, lon: float) -> list[str]:
     warnings = []
-    # Bounding box covering Continental US, Alaska, Hawaii, and US territories
     in_conus = (24.3 <= lat <= 49.5) and (-125.0 <= lon <= -66.5)
     in_ak_hi = (18.5 <= lat <= 71.6) and (-179.9 <= lon <= -129.0)
     if not (in_conus or in_ak_hi):
@@ -364,6 +415,7 @@ with tab1:
 
         if st.button("📍 Auto-Fill GPS, State & County", use_container_width=True):
             st.session_state.gps_req_count += 1
+            st.session_state.duplicate_error = ""
 
         if st.session_state.gps_req_count > 0:
             loc = get_geolocation(
@@ -400,6 +452,7 @@ with tab1:
                     f"GPS locked: ({parsed_lat:.6f}, {parsed_lon:.6f}) | "
                     f"Accuracy: ~{parsed_acc}m | {loc_label}"
                 )
+                st.session_state.duplicate_error = ""
                 st.session_state.gps_req_count = 0
                 st.rerun()
 
@@ -427,7 +480,6 @@ with tab1:
                 key="county_input",
             )
 
-        # Warn if user manually changed State/County away from what GPS detected
         if (
             st.session_state.gps_detected_state
             and (
@@ -588,6 +640,19 @@ with tab1:
                 horizontal=True,
             )
 
+    # --- LIVE 10m SAME-SPECIES GEOFENCE CHECK ---
+    live_lat = float(st.session_state.lat_input)
+    live_lon = float(st.session_state.lon_input)
+    geofence_hit, geofence_warning = check_same_species_geofence(
+        existing_rows=st.session_state.pandas_data,
+        common_name=CommonName,
+        lat=live_lat,
+        lon=live_lon,
+        radius_m=GEOFENCE_RADIUS_METERS,
+    )
+    if geofence_hit:
+        st.error(f"🚫 {geofence_warning}")
+
     # --- REQUIRED FIELD & DUPLICATE VALIDATION ---
     cleaned_reporter = normalize_reporter_name(Reporter)
     missing_fields = []
@@ -597,15 +662,14 @@ with tab1:
         missing_fields.append("State")
     if not County:
         missing_fields.append("County")
-    if Latitude_Decimal == 0.0 and Longitude_Decimal == 0.0:
+    if live_lat == 0.0 and live_lon == 0.0:
         missing_fields.append("Latitude & Longitude")
     if captured_bytes is None:
         missing_fields.append("Plant Photo")
 
-    # Live duplicate check before user even clicks Submit
-    live_dup = False
-    live_dup_reason = ""
-    if not missing_fields and captured_bytes is not None:
+    live_dup = geofence_hit
+    live_dup_reason = geofence_warning
+    if not live_dup and not missing_fields and captured_bytes is not None:
         candidate_hash = compute_image_hash(captured_bytes)
         live_dup, live_dup_reason = is_duplicate_record(
             existing_rows=st.session_state.pandas_data,
@@ -615,16 +679,16 @@ with tab1:
             occurrence_status=OccurrenceStatus,
             state=State,
             county=County,
-            lat=Latitude_Decimal,
-            lon=Longitude_Decimal,
+            lat=live_lat,
+            lon=live_lon,
             img_hash=candidate_hash,
         )
 
     if missing_fields:
         st.caption(f"Required to submit: {', '.join(missing_fields)}")
-    if live_dup:
+    if live_dup and not geofence_hit:
         st.error(f"🚫 {live_dup_reason}")
-    elif st.session_state.duplicate_error:
+    elif not geofence_hit and st.session_state.duplicate_error:
         st.error(f"🚫 {st.session_state.duplicate_error}")
 
     submitted = st.button(
@@ -644,8 +708,8 @@ with tab1:
             occurrence_status=OccurrenceStatus,
             state=State,
             county=County,
-            lat=Latitude_Decimal,
-            lon=Longitude_Decimal,
+            lat=live_lat,
+            lon=live_lon,
             img_hash=img_hash,
         )
 
@@ -679,8 +743,8 @@ with tab1:
                 "Country": "USA",
                 "State": State,
                 "County": County,
-                "Latitude_Decimal": round(float(Latitude_Decimal), 6),
-                "Longitude_Decimal": round(float(Longitude_Decimal), 6),
+                "Latitude_Decimal": round(float(live_lat), 6),
+                "Longitude_Decimal": round(float(live_lon), 6),
                 "NADatum": "WGS84",
                 "CoordinateUncertaintyInMeters": CoordinateUncertaintyInMeters,
                 "ImageFileName": img_filename,
@@ -776,11 +840,10 @@ with tab1:
     )
 
 # ==============================================================================
-# 7. TAB 2: PLAY CAFE GAME (UNTOUCHED)
+# 7. TAB 2: PLAY CAFE GAME
 # ==============================================================================
 
 with tab2:
-    # Initialize Tab 2 state strictly inside tab2
     if "prestige" not in st.session_state:
         st.session_state.prestige = 10
     if "stage" not in st.session_state:
@@ -1251,8 +1314,7 @@ with tab2:
         m_col1, m_col2, m_col3 = st.columns([3, 2, 1])
         ing_text = ", ".join([f"{q}x {k}" for k, q in item["ingredients"].items()])
         with m_col1:
-            st.markdown(f"**{item['name']}**  _{ing_text}_")
-        
+            st.markdown(f"**{item['name']}**  \n_{ing_text}_")
         with m_col2:
             new_price = st.number_input(
                 f"Price (⭐️) — {item['name']}",
