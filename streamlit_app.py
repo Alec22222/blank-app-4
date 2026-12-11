@@ -31,6 +31,50 @@ st.markdown(
         width: 0px !important;
         border: none !important;
     }
+    @media (max-width: 640px) {
+        .block-container {
+            padding-top: 0.75rem !important;
+            padding-left: 0.5rem !important;
+            padding-right: 0.5rem !important;
+            padding-bottom: 2rem !important;
+        }
+        h1 {
+            font-size: 1.55rem !important;
+            margin-bottom: 0.35rem !important;
+        }
+        h2 {
+            font-size: 1.25rem !important;
+            margin-top: 0.35rem !important;
+            margin-bottom: 0.35rem !important;
+        }
+        h3 {
+            font-size: 1.05rem !important;
+        }
+        [data-testid="stMetric"] {
+            padding: 0.4rem 0.45rem !important;
+        }
+        [data-testid="stMetricLabel"] {
+            font-size: 0.72rem !important;
+        }
+        [data-testid="stMetricValue"] {
+            font-size: 1.15rem !important;
+        }
+        [data-testid="stAlert"] {
+            padding: 0.55rem 0.65rem !important;
+        }
+        [data-testid="stVerticalBlock"] {
+            gap: 0.45rem !important;
+        }
+        div[data-testid="column"] {
+            padding-left: 0.15rem !important;
+            padding-right: 0.15rem !important;
+        }
+        button[kind], button {
+            min-height: 42px !important;
+            padding: 0.35rem 0.45rem !important;
+            font-size: 0.82rem !important;
+        }
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -1041,6 +1085,30 @@ with tab2:
 
     st.title("🕹 Cafe Game")
 
+    with st.expander("📖 How to Play", expanded=False):
+        st.markdown(
+            """
+            **1. Read the order ticket**  
+            See the drink, recipe ingredients, target temperature, finish style, and price.
+
+            **2. Toss ingredients into the pitcher**  
+            Tap the ingredient buttons. Use **Quick-Fill** to match the recipe automatically,
+            or **Empty Pitcher** to start over.
+
+            **3. Set the brew heat and finish**  
+            Move the temperature slider and choose the finishing style shown on the ticket.
+
+            **4. Ring the bell and serve**  
+            Tap **Ring Bell & Serve**. Match the recipe, temperature, style, and price to
+            earn more Stars, Prestige, tips, and customers.
+
+            **5. Grow the cafe**  
+            Buy ingredients, adjust menu prices, upgrade the cafe, and acquire rival cafes.
+            Wrong ingredients result in a Disaster; temperature and finish quality affect
+            whether the customer accepts the drink.
+            """
+        )
+
     hud1, hud2, hud3 = st.columns(3)
     hud1.metric("Available Stars", f"⭐️ {st.session_state.stars:,}")
     hud2.metric("🏆 Prestige", st.session_state.prestige)
@@ -1057,23 +1125,15 @@ with tab2:
 
     total_market = max(1, total_your_customers + total_rival_customers)
     your_share_pct = int(round((total_your_customers / total_market) * 100))
-    st.caption(
-        f"📊 **Neighborhood Customer Share:** You have **{total_your_customers:,} customers ({your_share_pct}%)**  |  "
-        f"Active Rivals have **{total_rival_customers:,} customers ({100 - your_share_pct}%)**"
-    )
-    st.progress(min(1.0, max(0.0, total_your_customers / total_market)))
+    with st.expander("📊 Neighborhood Customer Share", expanded=False):
+        st.write(
+            f"You have **{total_your_customers:,} customers ({your_share_pct}%)**  \n"
+            f"Active Rivals have **{total_rival_customers:,} customers ({100 - your_share_pct}%)**"
+        )
+        st.progress(min(1.0, max(0.0, total_your_customers / total_market)))
 
-    st.subheader("Cafe State")
-    if st.session_state.stars < 500:
-        st.image("images/cafe_bad.jpg", use_container_width=True)
-    elif st.session_state.stars < 1000:
-        st.image("images/cafe_basic.jpg", use_container_width=True)
-    elif st.session_state.stars < 1500:
-        st.image("images/cafe_cozy.jpg", use_container_width=True)
-    elif st.session_state.stars < 2000:
-        st.image("images/cafe_great.jpg", use_container_width=True)
-    else:
-        st.image("images/cafe_best.jpg", use_container_width=True)
+    if st.session_state.last_order_feedback:
+        st.info(st.session_state.last_order_feedback)
 
     act_col1, act_col2 = st.columns(2)
     with act_col1:
@@ -1096,8 +1156,18 @@ with tab2:
             start_new_cafe()
             st.rerun()
 
-    if st.session_state.last_order_feedback:
-        st.info(st.session_state.last_order_feedback)
+    with st.expander("☕ View Cafe & Progress", expanded=False):
+        st.subheader("Cafe State")
+        if st.session_state.stars < 500:
+            st.image("images/cafe_bad.jpg", use_container_width=True)
+        elif st.session_state.stars < 1000:
+            st.image("images/cafe_basic.jpg", use_container_width=True)
+        elif st.session_state.stars < 1500:
+            st.image("images/cafe_cozy.jpg", use_container_width=True)
+        elif st.session_state.stars < 2000:
+            st.image("images/cafe_great.jpg", use_container_width=True)
+        else:
+            st.image("images/cafe_best.jpg", use_container_width=True)
 
     st.divider()
 
@@ -1147,15 +1217,15 @@ with tab2:
                 st.session_state.current_customer = spawn_customer()
                 st.rerun()
 
-        with st.container(border=True):
+            st.divider()
             st.subheader("🥣 Step 1: Toss Ingredients into Pitcher")
             pantry_keys = list(st.session_state.pantry.keys())
-            btn_cols = st.columns(4)
+            btn_cols = st.columns(3)
             for idx, ing in enumerate(pantry_keys):
                 info = st.session_state.pantry[ing]
                 in_bowl_count = st.session_state.mixing_bowl.count(ing)
                 available = info["stock"] - in_bowl_count
-                with btn_cols[idx % 4]:
+                with btn_cols[idx % 3]:
                     if st.button(
                         f"{info['emoji']} {ing} ({available})",
                         key=f"toss_{idx}",
@@ -1307,128 +1377,124 @@ with tab2:
 
     st.divider()
 
-    st.header("📋 Menu Pricing & New Creations")
-    st.caption("Adjust prices and test customer reactions—discover what customers love!")
+    with st.expander("📋 Menu Pricing & New Creations", expanded=False):
+        st.caption("Adjust prices and test customer reactions—discover what customers love!")
 
-    for idx, item in enumerate(st.session_state.menu):
-        m_col1, m_col2, m_col3 = st.columns([3, 2, 1])
-        ing_text = ", ".join([f"{q}x {k}" for k, q in item["ingredients"].items()])
-        with m_col1:
-            st.markdown(f"**{item['name']}**  \n_{ing_text}_")
-        with m_col2:
-            new_price = st.number_input(
-                f"Price (⭐️) — {item['name']}",
-                min_value=1,
-                max_value=200,
-                value=int(item["price"]),
-                key=f"menu_price_{idx}",
-            )
-            if new_price != item["price"]:
-                st.session_state.menu[idx]["price"] = int(new_price)
-        with m_col3:
-            if len(st.session_state.menu) > 1:
-                if st.button("🗑️ Remove", key=f"del_menu_{idx}"):
-                    st.session_state.menu.pop(idx)
-                    st.rerun()
-
-    with st.expander("➕ Add Thing to Menu", expanded=True):
-        with st.form("add_to_menu_form", clear_on_submit=True):
-            new_item_name = st.text_input(
-                "New Item Name", placeholder="e.g., Cinnamon Berry Cold Brew"
-            )
-            selected_ings = st.multiselect(
-                "Pick Ingredients (1 unit each)",
-                options=list(st.session_state.pantry.keys()),
-                default=["Coffee Beans", "Oat Milk"],
-            )
-            new_item_price = st.number_input(
-                "Set Menu Price (⭐️)",
-                min_value=1,
-                max_value=200,
-                value=20,
-            )
-            add_btn = st.form_submit_button("➕ Add Thing to Menu", type="primary")
-
-            if add_btn:
-                clean_name = new_item_name.strip()
-                if not clean_name:
-                    st.warning("Give your new menu item a fun name first!")
-                elif not selected_ings:
-                    st.warning("Pick at least one ingredient for your recipe!")
-                elif any(
-                    m["name"].lower() == clean_name.lower() for m in st.session_state.menu
-                ):
-                    st.warning("An item with that name is already on your menu!")
-                else:
-                    recipe_dict = {ing: 1 for ing in selected_ings}
-                    hidden_target = compute_hidden_sweet_spot(recipe_dict)
-                    st.session_state.menu.append(
-                        {
-                            "name": clean_name,
-                            "ingredients": recipe_dict,
-                            "price": int(new_item_price),
-                            "hidden_sweet_spot": hidden_target,
-                        }
-                    )
-                    st.success(
-                        f"Added **{clean_name}** to your menu at **{int(new_item_price)} ⭐️**!"
-                    )
-                    st.rerun()
-
-    st.divider()
-
-    st.header("🧺 Ingredient Pantry & Market")
-    ing_cols = st.columns(4)
-    for idx, (ing_name, info) in enumerate(st.session_state.pantry.items()):
-        with ing_cols[idx % 4]:
-            st.markdown(f"**{info['emoji']} {ing_name}**")
-            st.write(f"Stock: **{info['stock']}** | Cost: **{info['cost']} ⭐️**")
-            if st.button(f"Buy +5 ({info['cost'] * 5} ⭐️)", key=f"buy_ing_{idx}"):
-                total_cost = info["cost"] * 5
-                if st.session_state.stars >= total_cost:
-                    st.session_state.stars -= total_cost
-                    st.session_state.pantry[ing_name]["stock"] += 5
-                    st.rerun()
-                else:
-                    st.warning("Not enough ⭐️ Stars!")
-
-    st.divider()
-
-    st.header("🏆 Rival Cafes (4 CPU Competitors)")
-    st.caption(
-        f"Your Cafe Customers: **{st.session_state.player_customers:,}**  |  "
-        f"Total With Acquired Cafes: **{total_your_customers:,}**  |  "
-        f"Rival Cafes Combined: **{total_rival_customers:,}**"
-    )
-    cpu_cols = st.columns(2)
-    for idx, cpu in enumerate(st.session_state.cpus):
-        with cpu_cols[idx % 2]:
-            with st.container(border=True):
-                st.markdown(f"**{cpu['name']}**")
-                st.write(
-                    f"👥 Customers: **{cpu['customers']:,}**  |  "
-                    f"⭐️ Stars: **{cpu['stars']:,}**  |  "
-                    f"🏆 Prestige: **{cpu['prestige']}**"
+        for idx, item in enumerate(st.session_state.menu):
+            m_col1, m_col2, m_col3 = st.columns([3, 2, 1])
+            ing_text = ", ".join([f"{q}x {k}" for k, q in item["ingredients"].items()])
+            with m_col1:
+                st.markdown(f"**{item['name']}**  \n_{ing_text}_")
+            with m_col2:
+                new_price = st.number_input(
+                    f"Price (⭐️) — {item['name']}",
+                    min_value=1,
+                    max_value=200,
+                    value=int(item["price"]),
+                    key=f"menu_price_{idx}",
                 )
-                st.caption(f"📈 Popularity: {cpu['popularity']}%")
-                if cpu["owner"] == "Player":
-                    st.success(
-                        f"✅ Owned by You (+{cpu['customers']:,} 👥 Customers & daily ⭐️ dividends)"
-                    )
-                else:
-                    buyout_cost = calculate_cpu_buyout_price(cpu)
-                    if st.button(
-                        f"Buy Rival ({buyout_cost:,} ⭐️)",
-                        key=f"buy_cpu_{idx}",
-                        use_container_width=True,
+                if new_price != item["price"]:
+                    st.session_state.menu[idx]["price"] = int(new_price)
+            with m_col3:
+                if len(st.session_state.menu) > 1:
+                    if st.button("🗑️ Remove", key=f"del_menu_{idx}"):
+                        st.session_state.menu.pop(idx)
+                        st.rerun()
+
+        with st.expander("➕ Add Thing to Menu", expanded=False):
+            with st.form("add_to_menu_form", clear_on_submit=True):
+                new_item_name = st.text_input(
+                    "New Item Name", placeholder="e.g., Cinnamon Berry Cold Brew"
+                )
+                selected_ings = st.multiselect(
+                    "Pick Ingredients (1 unit each)",
+                    options=list(st.session_state.pantry.keys()),
+                    default=["Coffee Beans", "Oat Milk"],
+                )
+                new_item_price = st.number_input(
+                    "Set Menu Price (⭐️)",
+                    min_value=1,
+                    max_value=200,
+                    value=20,
+                )
+                add_btn = st.form_submit_button("➕ Add Thing to Menu", type="primary")
+
+                if add_btn:
+                    clean_name = new_item_name.strip()
+                    if not clean_name:
+                        st.warning("Give your new menu item a fun name first!")
+                    elif not selected_ings:
+                        st.warning("Pick at least one ingredient for your recipe!")
+                    elif any(
+                        m["name"].lower() == clean_name.lower() for m in st.session_state.menu
                     ):
-                        if st.session_state.stars >= buyout_cost:
-                            st.session_state.stars -= buyout_cost
-                            st.session_state.cpus[idx]["owner"] = "Player"
-                            st.session_state.prestige += 10
-                            st.session_state.last_order_feedback = (
-                                f"🏢 Acquired **{cpu['name']}**! (+{cpu['customers']:,} 👥 Customers & +10 🏆 Prestige)"
-                            )
-                            st.rerun()
-                        else:
-                            st.warning(f"Need {buyout_cost:,} ⭐️!")
+                        st.warning("An item with that name is already on your menu!")
+                    else:
+                        recipe_dict = {ing: 1 for ing in selected_ings}
+                        hidden_target = compute_hidden_sweet_spot(recipe_dict)
+                        st.session_state.menu.append(
+                            {
+                                "name": clean_name,
+                                "ingredients": recipe_dict,
+                                "price": int(new_item_price),
+                                "hidden_sweet_spot": hidden_target,
+                            }
+                        )
+                        st.success(
+                            f"Added **{clean_name}** to your menu at **{int(new_item_price)} ⭐️**!"
+                        )
+                        st.rerun()
+
+    with st.expander("🧺 Ingredient Pantry & Market", expanded=False):
+        ing_cols = st.columns(3)
+        for idx, (ing_name, info) in enumerate(st.session_state.pantry.items()):
+            with ing_cols[idx % 3]:
+                st.markdown(f"**{info['emoji']} {ing_name}**")
+                st.write(f"Stock: **{info['stock']}** | Cost: **{info['cost']} ⭐️**")
+                if st.button(f"Buy +5 ({info['cost'] * 5} ⭐️)", key=f"buy_ing_{idx}"):
+                    total_cost = info["cost"] * 5
+                    if st.session_state.stars >= total_cost:
+                        st.session_state.stars -= total_cost
+                        st.session_state.pantry[ing_name]["stock"] += 5
+                        st.rerun()
+                    else:
+                        st.warning("Not enough ⭐️ Stars!")
+
+    with st.expander("🏆 Rival Cafes (4 CPU Competitors)", expanded=False):
+        st.caption(
+            f"Your Cafe Customers: **{st.session_state.player_customers:,}**  |  "
+            f"Total With Acquired Cafes: **{total_your_customers:,}**  |  "
+            f"Rival Cafes Combined: **{total_rival_customers:,}**"
+        )
+        cpu_cols = st.columns(2)
+        for idx, cpu in enumerate(st.session_state.cpus):
+            with cpu_cols[idx % 2]:
+                with st.container(border=True):
+                    st.markdown(f"**{cpu['name']}**")
+                    st.write(
+                        f"👥 Customers: **{cpu['customers']:,}**  |  "
+                        f"⭐️ Stars: **{cpu['stars']:,}**  |  "
+                        f"🏆 Prestige: **{cpu['prestige']}**"
+                    )
+                    st.caption(f"📈 Popularity: {cpu['popularity']}%")
+                    if cpu["owner"] == "Player":
+                        st.success(
+                            f"✅ Owned by You (+{cpu['customers']:,} 👥 Customers & daily ⭐️ dividends)"
+                        )
+                    else:
+                        buyout_cost = calculate_cpu_buyout_price(cpu)
+                        if st.button(
+                            f"Buy Rival ({buyout_cost:,} ⭐️)",
+                            key=f"buy_cpu_{idx}",
+                            use_container_width=True,
+                        ):
+                            if st.session_state.stars >= buyout_cost:
+                                st.session_state.stars -= buyout_cost
+                                st.session_state.cpus[idx]["owner"] = "Player"
+                                st.session_state.prestige += 10
+                                st.session_state.last_order_feedback = (
+                                    f"🏢 Acquired **{cpu['name']}**! (+{cpu['customers']:,} 👥 Customers & +10 🏆 Prestige)"
+                                )
+                                st.rerun()
+                            else:
+                                st.warning(f"Need {buyout_cost:,} ⭐️!")
