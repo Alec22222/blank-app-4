@@ -5,8 +5,10 @@ import io
 import json
 import math
 import random
+import re
 import urllib.request
 import zipfile
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
@@ -116,6 +118,7 @@ OWNERSHIP_OPTIONS = [
 ]
 
 GEOFENCE_RADIUS_METERS = 10.0
+SAVE_DIRECTORY = Path(__file__).resolve().parent / "saves"
 
 # ==============================================================================
 # 2. HELPER FUNCTIONS
@@ -954,6 +957,149 @@ with tab2:
     if "brew_style" not in st.session_state:
         st.session_state.brew_style = "🔥 Cozy Steamed"
 
+    def reset_to_new_game():
+        st.session_state.stars = 0
+        st.session_state.prestige = 10
+        st.session_state.stage = 1
+        st.session_state.day = 1
+        st.session_state.streak = 0
+        st.session_state.player_customers = 18
+        st.session_state.pantry = {
+            "Coffee Beans": {"cost": 3, "stock": 12, "emoji": "🫘"},
+            "Matcha Powder": {"cost": 5, "stock": 8, "emoji": "🍵"},
+            "Wild Honey": {"cost": 4, "stock": 10, "emoji": "🍯"},
+            "Lavender Buds": {"cost": 4, "stock": 8, "emoji": "🪻"},
+            "Oat Milk": {"cost": 2, "stock": 12, "emoji": "🥛"},
+            "Berry Syrup": {"cost": 3, "stock": 8, "emoji": "🫐"},
+            "Mint Leaves": {"cost": 2, "stock": 10, "emoji": "🌿"},
+            "Cinnamon": {"cost": 2, "stock": 10, "emoji": "🪵"},
+        }
+        st.session_state.menu = [
+            {
+                "name": "Forest Espresso",
+                "ingredients": {"Coffee Beans": 1},
+                "price": 20,
+                "hidden_sweet_spot": 18,
+            },
+            {
+                "name": "Honey Matcha Latte",
+                "ingredients": {"Matcha Powder": 1, "Wild Honey": 1, "Oat Milk": 1},
+                "price": 20,
+                "hidden_sweet_spot": 26,
+            },
+            {
+                "name": "Lavender Mist Tea",
+                "ingredients": {"Lavender Buds": 1, "Wild Honey": 1},
+                "price": 20,
+                "hidden_sweet_spot": 22,
+            },
+        ]
+        st.session_state.cpus = [
+            {"name": "Bean & Sprout Co.", "stars": 1800, "prestige": 12, "popularity": 55, "customers": 22, "owner": "CPU"},
+            {"name": "Velvet Roast", "stars": 2200, "prestige": 18, "popularity": 65, "customers": 28, "owner": "CPU"},
+            {"name": "Flora Brews", "stars": 1500, "prestige": 10, "popularity": 48, "customers": 16, "owner": "CPU"},
+            {"name": "Apex Coffee Lab", "stars": 2600, "prestige": 24, "popularity": 72, "customers": 34, "owner": "CPU"},
+        ]
+        st.session_state.last_order_feedback = "🏪 Started a brand-new cafe!"
+        st.session_state.difficulty = "Normal"
+        st.session_state.current_customer = None
+        st.session_state.mixing_bowl = []
+        st.session_state.brew_heat = 50
+        st.session_state.brew_style = "🔥 Cozy Steamed"
+
+    def get_game_save_data():
+        save_keys = [
+            "stars",
+            "prestige",
+            "stage",
+            "day",
+            "streak",
+            "player_customers",
+            "pantry",
+            "menu",
+            "cpus",
+            "last_order_feedback",
+            "difficulty",
+            "current_customer",
+            "mixing_bowl",
+            "brew_heat",
+            "brew_style",
+        ]
+        return {
+            "save_version": 1,
+            "saved_at": datetime.datetime.now().isoformat(timespec="seconds"),
+            **{
+                key: st.session_state[key]
+                for key in save_keys
+                if key in st.session_state
+            },
+        }
+
+    def load_game_save(save_data):
+        required_types = {
+            "stars": (int, float),
+            "prestige": (int, float),
+            "stage": (int, float),
+            "day": (int, float),
+            "streak": (int, float),
+            "player_customers": (int, float),
+            "pantry": dict,
+            "menu": list,
+            "cpus": list,
+            "difficulty": str,
+            "mixing_bowl": list,
+            "brew_heat": (int, float),
+            "brew_style": str,
+        }
+        for key, expected_type in required_types.items():
+            if key not in save_data or not isinstance(save_data[key], expected_type):
+                return False, f"Save is missing or has invalid data: {key}"
+
+        optional_keys = [
+            "stars",
+            "prestige",
+            "stage",
+            "day",
+            "streak",
+            "player_customers",
+            "pantry",
+            "menu",
+            "cpus",
+            "last_order_feedback",
+            "difficulty",
+            "current_customer",
+            "mixing_bowl",
+            "brew_heat",
+            "brew_style",
+        ]
+        for key in optional_keys:
+            if key in save_data:
+                st.session_state[key] = save_data[key]
+        return True, "Game loaded successfully!"
+
+    def save_game_to_app(save_name):
+        cleaned_name = re.sub(r"[^\w\- ]+", "", save_name.strip())
+        cleaned_name = re.sub(r"\s+", " ", cleaned_name).strip(" .")
+        if not cleaned_name:
+            cleaned_name = "My cafe"
+
+        SAVE_DIRECTORY.mkdir(parents=True, exist_ok=True)
+        save_path = SAVE_DIRECTORY / f"{cleaned_name}.json"
+
+        save_path.write_text(
+            json.dumps(get_game_save_data(), indent=2),
+            encoding="utf-8",
+        )
+        return save_path
+
+    def get_saved_game_files():
+        SAVE_DIRECTORY.mkdir(parents=True, exist_ok=True)
+        return sorted(
+            SAVE_DIRECTORY.glob("*.json"),
+            key=lambda path: path.stat().st_mtime,
+            reverse=True,
+        )
+
     CUSTOMER_NAMES = [
         ("🦊 Pip the Botanist", "Loves earthy & floral flavors!"),
         ("🦉 Prof. Hoot", "Appreciates bold, cozy brews."),
@@ -1084,6 +1230,142 @@ with tab2:
     total_rival_customers = sum(c["customers"] for c in rival_cpus)
 
     st.title("🕹 Cafe Game")
+
+    with st.expander("💾 Save, Load, or Make a New Game", expanded=False):
+        save_col, load_col, new_col = st.columns(3)
+        with save_col:
+            st.subheader("Make new")
+            save_name = st.text_input(
+                "Name The cafe game",
+                value="My cafe",
+                key="cafe_save_name",
+            )
+            if st.button("Make frum Game player", use_container_width=True):
+                try:
+                    saved_path = save_game_to_app(save_name)
+                    st.success(f"Saved as {saved_path.name}")
+                    st.rerun()
+                except OSError as exc:
+                    st.error(f"Could not save the game: {exc}")
+            cleaned_download_name = re.sub(r"[^\w\- ]+", "", save_name.strip())
+            cleaned_download_name = re.sub(r"\s+", " ", cleaned_download_name).strip(" .")
+            if not cleaned_download_name:
+                cleaned_download_name = "My cafe"
+            st.download_button(
+                "⬇️ Save to Downloads",
+                data=json.dumps(get_game_save_data(), indent=2).encode("utf-8"),
+                file_name=f"{cleaned_download_name}.json",
+                mime="application/json",
+                use_container_width=True,
+            )
+        with load_col:
+            saved_files = get_saved_game_files()
+            uploaded_save = st.file_uploader(
+                "Upload a cafe save (.json)",
+                type=["json"],
+                key="cafe_uploaded_save",
+            )
+            if uploaded_save is not None:
+                if st.button("📤 Upload & Load", use_container_width=True):
+                    try:
+                        save_data = json.loads(
+                            uploaded_save.getvalue().decode("utf-8")
+                        )
+                        loaded, message = load_game_save(save_data)
+                        if loaded:
+                            cleaned_upload_name = re.sub(
+                                r"[^\w\- ]+", "",
+                                Path(uploaded_save.name).stem.strip(),
+                            )
+                            cleaned_upload_name = re.sub(
+                                r"\s+", " ", cleaned_upload_name
+                            ).strip(" .")
+                            if not cleaned_upload_name:
+                                cleaned_upload_name = "Uploaded cafe"
+                            uploaded_path = (
+                                SAVE_DIRECTORY / f"{cleaned_upload_name}.json"
+                            )
+                            SAVE_DIRECTORY.mkdir(parents=True, exist_ok=True)
+                            uploaded_path.write_text(
+                                json.dumps(save_data, indent=2),
+                                encoding="utf-8",
+                            )
+                            st.success(
+                                f"{message} Saved as {uploaded_path.name}"
+                            )
+                            st.rerun()
+                        else:
+                            st.error(message)
+                    except UnicodeDecodeError:
+                        st.error("That uploaded file is not valid UTF-8 JSON.")
+                    except json.JSONDecodeError:
+                        st.error("That uploaded file is not a valid cafe game save.")
+                    except OSError as exc:
+                        st.error(f"Could not save the uploaded file: {exc}")
+            if saved_files:
+                st.caption(f"{len(saved_files)} saved file{'s' if len(saved_files) != 1 else ''}")
+                with st.expander("⬇️ Download any saved file", expanded=False):
+                    for saved_file in saved_files:
+                        try:
+                            st.download_button(
+                                f"⬇️ {saved_file.stem}",
+                                data=saved_file.read_bytes(),
+                                file_name=saved_file.name,
+                                mime="application/json",
+                                key=f"download_save_{saved_file.name}",
+                                use_container_width=True,
+                            )
+                        except OSError as exc:
+                            st.error(f"Could not prepare {saved_file.name}: {exc}")
+                selected_save = st.selectbox(
+                    "Choose a game",
+                    options=saved_files,
+                    format_func=lambda path: path.stem,
+                    key="cafe_selected_save",
+                )
+                st.download_button(
+                    "⬇️ Download Selected Save",
+                    data=selected_save.read_bytes(),
+                    file_name=selected_save.name,
+                    mime="application/json",
+                    use_container_width=True,
+                )
+                if st.button("📂 Open", use_container_width=True,shortcut = 'Ctrl+O'):
+                    try:
+                        save_data = json.loads(selected_save.read_text(encoding="utf-8"))
+                        loaded, message = load_game_save(save_data)
+                        if loaded:
+                            st.success(message)
+                            st.rerun()
+                        else:
+                            st.error(message)
+                    except (UnicodeDecodeError, json.JSONDecodeError):
+                        st.error("That file is not a valid cafe game save.")
+                    except OSError as exc:
+                        st.error(f"Could not read the save: {exc}")
+                if st.button("Save game", use_container_width=True,shortcut = 'Ctrl+S'):
+                    try:
+                        selected_save.write_text(
+                            json.dumps(get_game_save_data(), indent=2),
+                            encoding="utf-8",
+                        )
+                        st.success(f"Updated {selected_save.name}")
+                        st.rerun()
+                    except OSError as exc:
+                        st.error(f"Could not update the save: {exc}")
+                if st.button("🗑️ Delete Selected", use_container_width=True):
+                    try:
+                        selected_save.unlink()
+                        st.success(f"Deleted {selected_save.name}")
+                        st.rerun()
+                    except OSError as exc:
+                        st.error(f"Could not delete the save: {exc}")
+            else:
+                st.info("No saved games yet.")
+        with new_col:
+            if st.button("reset game player", use_container_width=True):
+                reset_to_new_game()
+                st.rerun()
 
     with st.expander("📖 How to Play", expanded=False):
         st.markdown(
