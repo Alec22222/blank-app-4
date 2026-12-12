@@ -13,6 +13,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
+from PIL import Image
 from streamlit_js_eval import get_geolocation, streamlit_js_eval
 
 from us_counties import US_COUNTIES
@@ -182,6 +183,47 @@ def haversine_distance_meters(lat1: float, lon1: float, lat2: float, lon2: float
     )
     c = 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
     return earth_radius_m * c
+
+def extract_exif_gps(img_bytes: bytes) -> tuple[float, float] | None:
+    try:
+        with Image.open(io.BytesIO(img_bytes)) as image:
+            exif = image.getexif()
+            if not exif:
+                return None
+
+            gps_info = exif.get_ifd(34853) if hasattr(exif, "get_ifd") else exif.get(34853)
+            if not isinstance(gps_info, dict) or not gps_info:
+                return None
+
+            def to_degrees(value):
+                degrees = float(value[0])
+                minutes = float(value[1])
+                seconds = float(value[2])
+                return degrees + minutes / 60.0 + seconds / 3600.0
+
+            latitude = gps_info.get(2)
+            latitude_ref = gps_info.get(1)
+            longitude = gps_info.get(4)
+            longitude_ref = gps_info.get(3)
+            if latitude is None or longitude is None:
+                return None
+
+            lat = to_degrees(latitude)
+            lon = to_degrees(longitude)
+            if isinstance(latitude_ref, bytes):
+                latitude_ref = latitude_ref.decode("ascii", errors="ignore")
+            if isinstance(longitude_ref, bytes):
+                longitude_ref = longitude_ref.decode("ascii", errors="ignore")
+            if str(latitude_ref).upper().startswith("S"):
+                lat = -lat
+            if str(longitude_ref).upper().startswith("W"):
+                lon = -lon
+
+            if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+                return None
+            return round(lat, 6), round(lon, 6)
+    except (OSError, TypeError, ValueError, IndexError, KeyError):
+        return None
 
 def check_same_species_geofence(
     existing_rows: list,
@@ -464,6 +506,58 @@ with tab1:
             st.session_state.gps_req_count += 1
             st.session_state.duplicate_error = ""
 
+        nonce = st.session_state.photo_widget_nonce
+        photo_mode = st.session_state.get("photo_source_mode", "Standard Streamlit Camera")
+        exif_photo_bytes = None
+        if photo_mode == "Standard Streamlit Camera":
+            camera_file = st.session_state.get(f"std_cam_{nonce}")
+            if camera_file is not None:
+                exif_photo_bytes = camera_file.getvalue()
+        elif photo_mode == "Front / Rear Camera Toggle":
+            exif_photo_bytes = st.session_state.custom_cam_bytes
+        elif photo_mode == "Upload an Image File":
+            uploaded_file = st.session_state.get(f"file_up_{nonce}")
+            if uploaded_file is not None:
+                exif_photo_bytes = uploaded_file.getvalue()
+
+        if st.button(
+            "📷 Extract GPS from Photo EXIF",
+            use_container_width=True,
+            disabled=exif_photo_bytes is None,
+            key="extract_exif_gps_card1",
+        ):
+            exif_gps = extract_exif_gps(exif_photo_bytes)
+            if exif_gps is None:
+                st.warning("No GPS coordinates were found in this photo's EXIF data.")
+            else:
+                exif_lat, exif_lon = exif_gps
+                st.session_state.lat_input = exif_lat
+                st.session_state.lon_input = exif_lon
+                st.session_state.acc_input = 5
+                st.session_state.gps_req_count = 0
+                st.session_state.duplicate_error = ""
+
+                detected_state, detected_county = lookup_state_and_county(
+                    exif_lat, exif_lon
+                )
+                if detected_state in US_STATES:
+                    matched_county = match_county_in_state(
+                        detected_state, detected_county
+                    )
+                    st.session_state.state_input = detected_state
+                    st.session_state.county_input = matched_county
+                    st.session_state.gps_detected_state = detected_state
+                    st.session_state.gps_detected_county = matched_county
+                    loc_label = f"{matched_county}, {detected_state}"
+                else:
+                    loc_label = "State and county could not be determined"
+
+                st.session_state.gps_banner = (
+                    f"EXIF GPS locked: ({exif_lat:.6f}, {exif_lon:.6f})"
+                    f" | {loc_label}"
+                )
+                st.rerun()
+
         if st.session_state.gps_req_count > 0:
             loc = get_geolocation(
                 component_key=f"cafe_gps_{st.session_state.gps_req_count}"
@@ -561,8 +655,9 @@ with tab1:
         with coord_col3:
             CoordinateUncertaintyInMeters = st.selectbox(
                 "Uncertainty (m)",
-                list(range(1, 14)),
+                list(range(1, 31)),
                 key="acc_input",
+                placeholder = '30'
             )
 
         if Latitude_Decimal != 0.0 or Longitude_Decimal != 0.0:
@@ -581,6 +676,7 @@ with tab1:
                 "Upload an Image File",
             ],
             horizontal=True,
+            key="photo_source_mode",
         )
 
         nonce = st.session_state.photo_widget_nonce
