@@ -74,10 +74,7 @@ st.markdown(
         }
         [data-testid="stTabs"] {
             width: 100% !important;
-            position: sticky;
-            top: 0;
-            z-index: 100;
-            background: white;
+            background: var(--background-color);
             padding-top: 0.25rem;
             padding-bottom: 0.25rem;
         }
