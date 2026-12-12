@@ -72,6 +72,26 @@ st.markdown(
             padding-left: 0.15rem !important;
             padding-right: 0.15rem !important;
         }
+        [data-testid="stTabs"] {
+            width: 100% !important;
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            background: white;
+            padding-top: 0.25rem;
+            padding-bottom: 0.25rem;
+        }
+        [data-testid="stTabs"] [role="tablist"] {
+            width: 100% !important;
+            display: flex !important;
+        }
+        [data-testid="stTabs"] button[role="tab"] {
+            flex: 1 1 50% !important;
+            min-width: 0 !important;
+            padding-left: 0.35rem !important;
+            padding-right: 0.35rem !important;
+            font-size: 0.82rem !important;
+        }
         button[kind], button {
             min-height: 42px !important;
             padding: 0.35rem 0.45rem !important;
@@ -96,6 +116,69 @@ PLANT_SPECIES = {
     "Bradford Pear": "Pyrus calleryana",
     "Multiflora rose": "Rosa multiflora",
     "leatherleaf mahonia": "Mahonia bealei",
+}
+
+PLANT_FIELD_GUIDE = {
+    "Chinese privet": {
+        "Growth": "Multi-stemmed deciduous to semi-evergreen shrub.",
+        "Leaves": "Simple, small, oval leaves arranged opposite each other.",
+        "Flowers/Fruit": "Creamy-white flower clusters; small dark purple to black berries.",
+        "Look-alikes": "Check leaf arrangement and berry color; native shrubs may have alternate leaves.",
+    },
+    "Japanese honeysuckle": {
+        "Growth": "Twining woody vine that can form dense ground cover.",
+        "Leaves": "Opposite oval leaves; upper leaves may be joined at the stem.",
+        "Flowers/Fruit": "Strongly fragrant white flowers that age yellow, usually paired; small black berries.",
+        "Look-alikes": "Native honeysuckles may have flowers and growth patterns, but often differ in leaf shape or paired fused leaves.",
+    },
+    "English Ivy": {
+        "Growth": "Evergreen climbing or trailing vine that attaches with aerial rootlets.",
+        "Leaves": "Glossy, dark green juvenile leaves with 3-5 lobes; mature leaves become more oval.",
+        "Flowers/Fruit": "Umbrella-shaped flower clusters in mature plants; dark blue-black berries.",
+        "Look-alikes": "Native poison ivy is compound with three leaflets and is not a climbing ivy with lobed evergreen leaves.",
+    },
+    "Sacred bamboo": {
+        "Growth": "Erect, cane-like evergreen shrub with multiple red-tinged stems.",
+        "Leaves": "Alternately arranged, bipinnately compound leaves with lance-shaped leaflets.",
+        "Flowers/Fruit": "Small white flower panicles; conspicuous clusters of bright red berries.",
+        "Look-alikes": "Not a true bamboo; unlike bamboo, it has compound leaves and a branching shrub form.",
+    },
+    "Mimosa tree": {
+        "Growth": "Fast-growing, often spreading deciduous tree.",
+        "Leaves": "Feathery, doubly compound leaves with many tiny leaflets.",
+        "Flowers/Fruit": "Pink, brush-like flower clusters; thin flat seed pods in summer and fall.",
+        "Look-alikes": "Coarser than most similar legumes; check the doubly compound leaves and flat pods.",
+    },
+    "Tree of heaven": {
+        "Growth": "Fast-growing tree with long, smooth young stems and suckering roots.",
+        "Leaves": "Large pinnately compound leaves with 11-41 leaflets.",
+        "Flowers/Fruit": "Small yellow-green flower clusters; each female fruit has a central seed and twisted wing.",
+        "Look-alikes": "Crushed leaves or twigs may smell strongly of rancid peanuts; sumacs and black walnuts lack the paired gland-like notches near some leaflet bases.",
+    },
+    "Princess Tree": {
+        "Growth": "Fast-growing tree with stout, hairy branches.",
+        "Leaves": "Very large, heart-shaped or three-lobed, opposite leaves with soft hairs.",
+        "Flowers/Fruit": "Large upright clusters of lavender, trumpet-shaped flowers before leaves emerge; brown dry capsules.",
+        "Look-alikes": "Catalpa has similar large heart-shaped leaves but generally different flower and seed pod structures.",
+    },
+    "Bradford Pear": {
+        "Growth": "Medium-sized deciduous tree with a dense, often upright or oval crown.",
+        "Leaves": "Simple, glossy, oval to slightly heart-shaped leaves with finely toothed edges.",
+        "Flowers/Fruit": "Many four-petal white flowers in early spring before full leaf-out; small hard brown fruit.",
+        "Look-alikes": "Callery pear cultivars share these traits and may develop thorns; do not rely on spring flowers alone.",
+    },
+    "Multiflora rose": {
+        "Growth": "Arching or climbing shrub that forms dense, tangled thickets.",
+        "Leaves": "Compound leaves with 5-11 small serrated leaflets.",
+        "Flowers/Fruit": "Large clusters of small white flowers; many small red hips form in fall.",
+        "Look-alikes": "Look for the comb-like fringe at the base of each leaf stalk, a useful feature distinguishing it from many native roses.",
+    },
+    "leatherleaf mahonia": {
+        "Growth": "Evergreen, often cane-like shrub.",
+        "Leaves": "Alternately arranged pinnately compound leaves with several stiff, spiny, holly-like leaflets.",
+        "Flowers/Fruit": "Fragrant upright clusters of bright yellow flowers; blue-black berries.",
+        "Look-alikes": "True hollies have simple leaves rather than divided compound leaves.",
+    },
 }
 
 OWNERSHIP_OPTIONS = [
@@ -453,7 +536,7 @@ def claim_stars_and_reset():
 # 4. TABS LAYOUT
 # ==============================================================================
 
-tab1, tab2 = st.tabs(["⭐️ Get More Stars", "🕹 Play Cafe Game"])
+tab1, tab2 = st.tabs(["⭐️ Get Stars", "☕ Cafe Game"])
 
 with tab1:
     st.title("🕹 Cafe Game")
@@ -471,11 +554,28 @@ with tab1:
     with st.expander("ℹ️ How to Use", expanded=False):
         st.markdown(
             """
-            1. **Auto-Fill GPS** (or enter your State, County, and Coordinates).
+            1. **Auto-Fill GPS** (or enter your State, County, and Coordinates). Set **Coordinate Accuracy** to the estimated radius, in meters, within which the true observation location is expected to fall.
             2. **Take or Upload a Photo** of the plant.
             3. **Fill in Observation Details** and click **Submit Observation** to earn **⭐️100** per record.
             4. **Download your ZIP** (`cafe_game_data.csv` + photos) to claim your stars, then switch to **Play Cafe Game**!
             """
+        )
+
+    with st.expander("🌿 Invasive Plant Field Identification Guide", expanded=False):
+        for common_name, guide in PLANT_FIELD_GUIDE.items():
+            st.markdown(
+                f"""
+                **{common_name}** (*{PLANT_SPECIES[common_name]}*)
+
+                - **Growth habit:** {guide["Growth"]}
+                - **Leaves:** {guide["Leaves"]}
+                - **Flowers/Fruit:** {guide["Flowers/Fruit"]}
+                - **Look-alikes:** {guide["Look-alikes"]}
+                """
+            )
+        st.caption(
+            "Use multiple features and several life stages when possible. "
+            "This guide is a starting aid, not a definitive identification."
         )
 
     st.subheader("☕ Current Cafe State")
@@ -654,10 +754,11 @@ with tab1:
             )
         with coord_col3:
             CoordinateUncertaintyInMeters = st.selectbox(
-                "Uncertainty (m)",
+                "Coordinate Accuracy (m)",
                 list(range(1, 31)),
                 key="acc_input",
-                placeholder = '30'
+                placeholder="30",
+                help="Position accuracy is the estimated radius, in meters, from the reported latitude and longitude within which the true observation location is expected to fall.",
             )
 
         if Latitude_Decimal != 0.0 or Longitude_Decimal != 0.0:
