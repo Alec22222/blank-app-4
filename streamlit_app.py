@@ -1232,6 +1232,7 @@ with tab2:
     st.title("🕹 Cafe Game")
 
     with st.expander("💾 Save, Load, or Make a New Game", expanded=False):
+        st.header('save game to cash (easy)')
         save_col, load_col, new_col = st.columns(3)
         with save_col:
             st.subheader("Make new")
@@ -1247,88 +1248,15 @@ with tab2:
                     st.rerun()
                 except OSError as exc:
                     st.error(f"Could not save the game: {exc}")
-            cleaned_download_name = re.sub(r"[^\w\- ]+", "", save_name.strip())
-            cleaned_download_name = re.sub(r"\s+", " ", cleaned_download_name).strip(" .")
-            if not cleaned_download_name:
-                cleaned_download_name = "My cafe"
-            st.download_button(
-                "⬇️ Save to Downloads",
-                data=json.dumps(get_game_save_data(), indent=2).encode("utf-8"),
-                file_name=f"{cleaned_download_name}.json",
-                mime="application/json",
-                use_container_width=True,
-            )
         with load_col:
             saved_files = get_saved_game_files()
-            uploaded_save = st.file_uploader(
-                "Upload a cafe save (.json)",
-                type=["json"],
-                key="cafe_uploaded_save",
-            )
-            if uploaded_save is not None:
-                if st.button("📤 Upload & Load", use_container_width=True):
-                    try:
-                        save_data = json.loads(
-                            uploaded_save.getvalue().decode("utf-8")
-                        )
-                        loaded, message = load_game_save(save_data)
-                        if loaded:
-                            cleaned_upload_name = re.sub(
-                                r"[^\w\- ]+", "",
-                                Path(uploaded_save.name).stem.strip(),
-                            )
-                            cleaned_upload_name = re.sub(
-                                r"\s+", " ", cleaned_upload_name
-                            ).strip(" .")
-                            if not cleaned_upload_name:
-                                cleaned_upload_name = "Uploaded cafe"
-                            uploaded_path = (
-                                SAVE_DIRECTORY / f"{cleaned_upload_name}.json"
-                            )
-                            SAVE_DIRECTORY.mkdir(parents=True, exist_ok=True)
-                            uploaded_path.write_text(
-                                json.dumps(save_data, indent=2),
-                                encoding="utf-8",
-                            )
-                            st.success(
-                                f"{message} Saved as {uploaded_path.name}"
-                            )
-                            st.rerun()
-                        else:
-                            st.error(message)
-                    except UnicodeDecodeError:
-                        st.error("That uploaded file is not valid UTF-8 JSON.")
-                    except json.JSONDecodeError:
-                        st.error("That uploaded file is not a valid cafe game save.")
-                    except OSError as exc:
-                        st.error(f"Could not save the uploaded file: {exc}")
             if saved_files:
                 st.caption(f"{len(saved_files)} saved file{'s' if len(saved_files) != 1 else ''}")
-                with st.expander("⬇️ Download any saved file", expanded=False):
-                    for saved_file in saved_files:
-                        try:
-                            st.download_button(
-                                f"⬇️ {saved_file.stem}",
-                                data=saved_file.read_bytes(),
-                                file_name=saved_file.name,
-                                mime="application/json",
-                                key=f"download_save_{saved_file.name}",
-                                use_container_width=True,
-                            )
-                        except OSError as exc:
-                            st.error(f"Could not prepare {saved_file.name}: {exc}")
                 selected_save = st.selectbox(
                     "Choose a game",
                     options=saved_files,
                     format_func=lambda path: path.stem,
                     key="cafe_selected_save",
-                )
-                st.download_button(
-                    "⬇️ Download Selected Save",
-                    data=selected_save.read_bytes(),
-                    file_name=selected_save.name,
-                    mime="application/json",
-                    use_container_width=True,
                 )
                 if st.button("📂 Open", use_container_width=True,shortcut = 'Ctrl+O'):
                     try:
@@ -1364,6 +1292,86 @@ with tab2:
                 st.info("No saved games yet.")
         with new_col:
             if st.button("reset game player", use_container_width=True):
+                reset_to_new_game()
+                st.rerun()
+
+        st.divider()
+        st.header('save to down lodes')
+        download_save_col, download_load_col, download_new_col = st.columns(3)
+        with download_save_col:
+            st.subheader("Make new")
+            download_save_name = st.text_input(
+                "Download file name",
+                value="My cafe",
+                key="cafe_download_save_name",
+            )
+            cleaned_download_name = re.sub(
+                r"[^\w\- ]+", "", download_save_name.strip()
+            )
+            cleaned_download_name = re.sub(
+                r"\s+", " ", cleaned_download_name
+            ).strip(" .")
+            if not cleaned_download_name:
+                cleaned_download_name = "My cafe"
+            st.download_button(
+                "Make frum Game player",
+                data=json.dumps(get_game_save_data(), indent=2).encode("utf-8"),
+                file_name=f"{cleaned_download_name}.json",
+                mime="application/json",
+                use_container_width=True,
+                key="download_make_new_save",
+            )
+        with download_load_col:
+            uploaded_save = st.file_uploader(
+                "Upload a cafe save (.json)",
+                type=["json"],
+                key="cafe_download_uploaded_save",
+            )
+            if uploaded_save is not None:
+                if st.button("Update File", use_container_width=True, key="download_update_file"):
+                    try:
+                        save_data = json.loads(
+                            uploaded_save.getvalue().decode("utf-8")
+                        )
+                        loaded, message = load_game_save(save_data)
+                        if loaded:
+                            cleaned_upload_name = re.sub(
+                                r"[^\w\- ]+", "",
+                                Path(uploaded_save.name).stem.strip(),
+                            )
+                            cleaned_upload_name = re.sub(
+                                r"\s+", " ", cleaned_upload_name
+                            ).strip(" .")
+                            if not cleaned_upload_name:
+                                cleaned_upload_name = "Uploaded cafe"
+                            uploaded_path = (
+                                SAVE_DIRECTORY / f"{cleaned_upload_name}.json"
+                            )
+                            SAVE_DIRECTORY.mkdir(parents=True, exist_ok=True)
+                            uploaded_path.write_text(
+                                json.dumps(save_data, indent=2),
+                                encoding="utf-8",
+                            )
+                            st.success(f"{message} Saved as {uploaded_path.name}")
+                            st.rerun()
+                        else:
+                            st.error(message)
+                    except UnicodeDecodeError:
+                        st.error("That uploaded file is not valid UTF-8 JSON.")
+                    except json.JSONDecodeError:
+                        st.error("That uploaded file is not a valid cafe game save.")
+                    except OSError as exc:
+                        st.error(f"Could not save the uploaded file: {exc}")
+        with download_new_col:
+            st.download_button(
+                "Save game",
+                data=json.dumps(get_game_save_data(), indent=2).encode("utf-8"),
+                file_name=f"{cleaned_download_name}.json",
+                mime="application/json",
+                use_container_width=True,
+                key="download_current_save",
+            )
+            if st.button("reset game player", use_container_width=True, key="download_reset_game"):
                 reset_to_new_game()
                 st.rerun()
 
