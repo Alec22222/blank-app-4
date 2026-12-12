@@ -498,8 +498,6 @@ if "lon_input" not in st.session_state:
     st.session_state.lon_input = 0.0
 if "acc_input" not in st.session_state:
     st.session_state.acc_input = 5
-if "active_top_section" not in st.session_state:
-    st.session_state.active_top_section = "⭐️ Get Stars"
 
 def on_state_change():
     selected_state = st.session_state.state_input
@@ -521,17 +519,9 @@ def claim_stars_and_reset():
 # 4. TABS LAYOUT
 # ==============================================================================
 
-st.segmented_control(
-    "Cafe sections",
-    options=["⭐️ Get Stars", "☕ Cafe Game"],
-    selection_mode="single",
-    default="⭐️ Get Stars",
-    key="active_top_section",
-    label_visibility="collapsed",
-    width="stretch",
-)
+get_stars_tab, cafe_game_tab = st.tabs(["⭐️ Get Stars", "☕ Cafe Game"])
 
-if st.session_state.active_top_section == "⭐️ Get Stars":
+with get_stars_tab:
     st.title("🕹 Cafe Game")
 
     top_left, top_right = st.columns([3, 1])
@@ -1080,7 +1070,7 @@ if st.session_state.active_top_section == "⭐️ Get Stars":
 # 7. TAB 2: PLAY CAFE GAME
 # ==============================================================================
 
-elif st.session_state.active_top_section == "☕ Cafe Game":
+with cafe_game_tab:
     if "prestige" not in st.session_state:
         st.session_state.prestige = 10
     if "stage" not in st.session_state:
