@@ -72,22 +72,8 @@ st.markdown(
             padding-left: 0.15rem !important;
             padding-right: 0.15rem !important;
         }
-        [data-testid="stTabs"] {
-            width: 100% !important;
-            background: var(--background-color);
-            padding-top: 0.25rem;
-            padding-bottom: 0.25rem;
-        }
-        [data-testid="stTabs"] [role="tablist"] {
-            width: 100% !important;
-            display: flex !important;
-        }
-        [data-testid="stTabs"] button[role="tab"] {
-            flex: 1 1 50% !important;
-            min-width: 0 !important;
-            padding-left: 0.35rem !important;
-            padding-right: 0.35rem !important;
-            font-size: 0.82rem !important;
+        [data-testid="stVerticalBlockBorderWrapper"] {
+            border-radius: 12px !important;
         }
         button[kind], button {
             min-height: 42px !important;
@@ -512,6 +498,8 @@ if "lon_input" not in st.session_state:
     st.session_state.lon_input = 0.0
 if "acc_input" not in st.session_state:
     st.session_state.acc_input = 5
+if "active_top_section" not in st.session_state:
+    st.session_state.active_top_section = "⭐️ Get Stars"
 
 def on_state_change():
     selected_state = st.session_state.state_input
@@ -533,9 +521,17 @@ def claim_stars_and_reset():
 # 4. TABS LAYOUT
 # ==============================================================================
 
-tab1, tab2 = st.tabs(["⭐️ Get Stars", "☕ Cafe Game"])
+st.segmented_control(
+    "Cafe sections",
+    options=["⭐️ Get Stars", "☕ Cafe Game"],
+    selection_mode="single",
+    default="⭐️ Get Stars",
+    key="active_top_section",
+    label_visibility="collapsed",
+    width="stretch",
+)
 
-with tab1:
+if st.session_state.active_top_section == "⭐️ Get Stars":
     st.title("🕹 Cafe Game")
 
     top_left, top_right = st.columns([3, 1])
@@ -1084,7 +1080,7 @@ with tab1:
 # 7. TAB 2: PLAY CAFE GAME
 # ==============================================================================
 
-with tab2:
+elif st.session_state.active_top_section == "☕ Cafe Game":
     if "prestige" not in st.session_state:
         st.session_state.prestige = 10
     if "stage" not in st.session_state:
